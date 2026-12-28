@@ -31,6 +31,7 @@ final class Car implements Link.Sink {
     final Map<Integer, String> mainData = new TreeMap<>(), canData = new TreeMap<>();
 
     private final Link main, can;
+    WheelKeys wheel;
 
     Car(Context c, Listener l) {
         this.listener = l;
@@ -117,7 +118,9 @@ final class Car implements Link.Sink {
         if (ints != null) for (int i : ints) s.append(s.length() > 0 ? "," : "").append(i);
         if (floats != null) for (float f : floats) s.append(s.length() > 0 ? "," : "").append(f);
         if (strs != null) for (String x : strs) s.append(s.length() > 0 ? "," : "").append(x);
-        (from == main ? mainData : canData).put(code, s.length() > 24 ? s.substring(0, 24) + "…" : s.toString());
+        String value = s.length() > 24 ? s.substring(0, 24) + "…" : s.toString();
+        (from == main ? mainData : canData).put(code, value);
+        if (wheel != null) wheel.raw(from == main ? "магнитола" : "CAN", code, value);
         if (from == can && ints != null && ints.length > 0) {
             if (code == CAN_ID) canFound(ints[0]); else canInts.put(code, ints[0]);
         }

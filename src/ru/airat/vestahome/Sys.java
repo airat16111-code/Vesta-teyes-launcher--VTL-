@@ -52,6 +52,15 @@ class Sys {
         return Class.forName("android.app.IActivityManager").getMethod(name, types).invoke(service, args);
     }
 
+    /** Служба, встроенная в саму прошивку, или null. */
+    android.os.IBinder service(String name) {
+        try {
+            return (android.os.IBinder) Class.forName("android.os.ServiceManager").getMethod("getService", String.class).invoke(null, name);
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            return null;
+        }
+    }
+
     boolean hasPip() {
         if (!system()) return false;
         try {

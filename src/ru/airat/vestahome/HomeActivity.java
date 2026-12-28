@@ -20,6 +20,7 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.provider.Settings;
 import android.view.Gravity;
 import android.view.View;
@@ -78,6 +79,7 @@ public class HomeActivity extends Activity implements Player.Listener, Gps.Liste
     private final Curtain curtain = new Curtain();
     private boolean hiddenOpen;     // плеер открыт за снимком главного экрана
     private TextView busText;
+    private WheelKeys wheel;
     private Bitmap shownArt;
 
     private interface Pick { void on(Apps.App a); }
@@ -94,6 +96,8 @@ public class HomeActivity extends Activity implements Player.Listener, Gps.Liste
         callBar = new CallBar(this);
         apps.onLaunch = new Runnable() { @Override public void run() { hideMap(); } };
         car = new Car(this, this);
+        wheel = new WheelKeys(this, new Runnable() { @Override public void run() { onCar(); } });
+        car.wheel = wheel;
         car.start();
         phone = new Phone(this, this);
         phone.start();
@@ -147,6 +151,11 @@ public class HomeActivity extends Activity implements Player.Listener, Gps.Liste
                 | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
     }
 
+    @Override public boolean dispatchKeyEvent(android.view.KeyEvent e) {
+        wheel.screen(e);
+        return super.dispatchKeyEvent(e);
+    }
+
     @Override public void onWindowFocusChanged(boolean has) {
         super.onWindowFocusChanged(has);
         if (has) fullscreen();
@@ -158,6 +167,7 @@ public class HomeActivity extends Activity implements Player.Listener, Gps.Liste
 
     private final BroadcastReceiver pipDied = new BroadcastReceiver() {
         @Override public void onReceive(Context c, Intent i) {
+            if (navWindow.expected()) return;       // закрыли сами, он уже запускается заново
             navWindow.died();
             mask.hide();
             mapLoading = mapWarm = false;
@@ -168,6 +178,7 @@ public class HomeActivity extends Activity implements Player.Listener, Gps.Liste
     @Override protected void onDestroy() {
         unregisterReceiver(packages);
         unregisterReceiver(pipDied);
+        wheel.watch(false);
         car.stop();
         phone.stop();
         gps.stop();
@@ -235,7 +246,7 @@ public class HomeActivity extends Activity implements Player.Listener, Gps.Liste
     /** Ставит окно Навигатора на карточку, когда экран уже разложен. */
     private void placeNavigator() {
         h.removeCallbacks(navigator);
-        tries = 0;
+        tries = settling = 0;
         if (navWindow.active() && !navWindow.visible()) {
             mapLoading = true;
             showRoute();
@@ -247,15 +258,19 @@ public class HomeActivity extends Activity implements Player.Listener, Gps.Liste
         @Override public void run() {
             Apps.App a = apps.slot(Apps.NAV);
             if (!resumed || navFrame == null || navFrame.getWidth() == 0 || overlay != null || a == null || !navWindow.active()) return;
-            int[] at = new int[2];
-            navFrame.getLocationOnScreen(at);
-            Rect r = new Rect(at[0], at[1], at[0] + navFrame.getWidth(), at[1] + navFrame.getHeight());
-            boolean ready = navWindow.visible() && !mask.covering();
+            // Пока уходят снимок экрана или строка состояния, место карточки ещё сдвинуто. Поставить по нему окно
+            // значит перезапустить Навигатор.
+            boolean moving = content.getPaddingTop() > 0 || content.getPaddingBottom() > 0;
+            if (hiddenOpen || moving && settling++ < 10) { h.postDelayed(this, 300); return; }
+            Rect r = place(navFrame);
+            boolean stays = navWindow.stays(a, r), ready = stays && !mask.covering();
+            if (navWindow.visible() && !stays) mapWarm = false;
+            if (!ready && !mask.covering()) coveredAt = SystemClock.uptimeMillis();
             mask.show(r, ui, dimMap(), !ready);
             navWindow.show(apps, a, r);
             h.removeCallbacks(revealMap);
-            // Первый раз Навигатор запускается несколько секунд, потом окно возвращается почти сразу.
-            if (!ready) h.postDelayed(revealMap, mapWarm ? 500 : 4000);
+            seen = 0;
+            if (!ready) h.postDelayed(revealMap, 500);
             h.removeCallbacks(checkMap);
             h.postDelayed(checkMap, 1500);
         }
@@ -277,9 +292,19 @@ public class HomeActivity extends Activity implements Player.Listener, Gps.Liste
         }
     };
 
+    private static final long LOOK = 500, BLIND = 9000, BLIND_WARM = 500, TOO_LONG = 20000;
+    private long coveredAt;     // когда карту закрыла загрузка
+    private int seen, settling;
+
+    /** Загрузка держится, пока под ней заставка Навигатора, и ещё немного, чтобы дорисовались его кнопки. */
     private final Runnable revealMap = new Runnable() {
         @Override public void run() {
-            if (!navWindow.visible()) { h.postDelayed(this, 500); return; }     // не откроется вовсе: маску уберёт checkMap
+            if (!navWindow.visible()) { h.postDelayed(this, LOOK); return; }     // не откроется вовсе: маску уберёт checkMap
+            long t = SystemClock.uptimeMillis() - coveredAt;
+            int look = mask.look();
+            seen = look == 1 ? seen + 1 : 0;
+            boolean done = look < 0 ? t >= (mapWarm ? BLIND_WARM : BLIND) : seen >= (mapWarm ? 2 : 4);
+            if (!done && t < TOO_LONG) { h.postDelayed(this, LOOK); return; }
             mapWarm = true;
             mask.reveal();
         }
@@ -766,6 +791,7 @@ public class HomeActivity extends Activity implements Player.Listener, Gps.Liste
         busText.setLineSpacing(0, 1.3f);
         busText.setPadding(ui.px(8), ui.px(10), 0, ui.px(40));
         l.addView(busText, wide());
+        wheel.watch(true);
         car.watch(true);
         onCar();
     }
@@ -797,7 +823,7 @@ public class HomeActivity extends Activity implements Player.Listener, Gps.Liste
             onGps();
         }
         if (busText != null) set(busText, (car.connected() ? "" : "Служба магнитолы не отвечает\n\n")
-                + "Свет: " + (car.lights < 0 ? "нет данных" : car.lights == 1 ? "включён" : "выключен")
+                + "Кнопки на руле: " + wheel.text() + "\n\nСвет: " + (car.lights < 0 ? "нет данных" : car.lights == 1 ? "включён" : "выключен")
                 + "\nЗапуск музыки: " + player.trace
                 + "\n" + decoded() + "\n\nМагнитола: " + codes(car.mainData) + "\n\nCAN: " + codes(car.canData));
     }
@@ -1313,8 +1339,9 @@ public class HomeActivity extends Activity implements Player.Listener, Gps.Liste
     private final Runnable back = new Runnable() {
         @Override public void run() {
             h.removeCallbacks(this);
-            if (hiddenOpen) apps.start(new Intent(HomeActivity.this, HomeActivity.class)
-                    .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT | Intent.FLAG_ACTIVITY_NO_ANIMATION));
+            // Тоже от имени приложения: запуск от имени главного экрана прячет карту, и она загружалась бы заново.
+            if (hiddenOpen && !resumed) getApplicationContext().startActivity(new Intent(HomeActivity.this, HomeActivity.class)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT | Intent.FLAG_ACTIVITY_NO_ANIMATION));
         }
     };
 
@@ -1377,7 +1404,7 @@ public class HomeActivity extends Activity implements Player.Listener, Gps.Liste
         root.removeView(overlay);
         overlay = null;
         if (phone.inCall()) h.post(bar);
-        if (busText != null) { busText = null; car.watch(false); }
+        if (busText != null) { busText = null; wheel.watch(false); car.watch(false); }
         placeNavigator();
     }
 

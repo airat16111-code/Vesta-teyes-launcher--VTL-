@@ -4,6 +4,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Rect;
+import android.os.SystemClock;
 
 /**
  * Живой Навигатор на карточке, тем же способом, что и у штатной оболочки Teyes: прошивка держит
@@ -14,9 +15,13 @@ final class NavWindow {
     private static final String PKG = "persist.launcher.packagename", RECT = "sys.lsec.pip_rect",
             EMBEDDED = "persist.launcher.embedded_window";
 
+    /** Сколько ждать известия о закрытии Навигатора, который мы закрыли сами. */
+    private static final long DEATH = 4000;
+
     private final Context c;
     private final SharedPreferences p;
     private boolean shown;
+    private long stoppedAt = -DEATH;
     private boolean ours;       // окно прошивки создано с нашими размерами
 
     NavWindow(Context c, SharedPreferences p) {
@@ -33,10 +38,25 @@ final class NavWindow {
         p.edit().putBoolean("navWindow", on).apply();
     }
 
+    private static String text(Rect r) { return r.left + " " + r.top + " " + r.right + " " + r.bottom; }
+
+    private void stop(String pkg) {
+        stoppedAt = SystemClock.uptimeMillis();
+        Sys.get.forceStop(c, pkg);
+    }
+
+    /** Окно уже стоит на этом месте, перезапускать Навигатор не придётся. */
+    boolean stays(Apps.App a, Rect r) {
+        return visible() && a.cn.getPackageName().equals(Sys.get.prop(PKG)) && text(r).equals(Sys.get.prop(RECT));
+    }
+
+    /** Навигатор закрылся, потому что мы его перезапускаем. */
+    boolean expected() { return SystemClock.uptimeMillis() - stoppedAt < DEATH; }
+
     boolean show(Apps apps, Apps.App a, Rect r) {
         Sys s = Sys.get;
         String pkg = a.cn.getPackageName(), oldPkg = s.prop(PKG), oldRect = s.prop(RECT);
-        String rect = r.left + " " + r.top + " " + r.right + " " + r.bottom;
+        String rect = text(r);
         boolean same = pkg.equals(oldPkg) && rect.equals(oldRect);
         ours = true;
         if (same && visible()) return true;
@@ -47,7 +67,7 @@ final class NavWindow {
             // Прошивка запоминает место при создании окна, поэтому старое окно надо закрыть.
             if (!oldRect.isEmpty() && !oldPkg.isEmpty()) {
                 s.pipVisible(false);
-                s.forceStop(c, oldPkg);
+                stop(oldPkg);
             }
             s.prop(PKG, pkg);
             s.prop(RECT, rect);
@@ -77,7 +97,7 @@ final class NavWindow {
         Sys s = Sys.get;
         if (s.prop(RECT).equals(p.getString("ownRect", ""))) s.prop(RECT, p.getString("stockRect", ""));
         String pkg = s.prop(PKG);
-        if (!pkg.isEmpty()) s.forceStop(c, pkg);
+        if (!pkg.isEmpty()) stop(pkg);
     }
 
     /** Окно закрыла сама прошивка: Навигатор вышел или упал. */

@@ -203,6 +203,7 @@ public class ShotTest {
         @Override boolean system() { return true; }
         @Override String prop(String k) { return props.getOrDefault(k, ""); }
         @Override void prop(String k, String v) { props.put(k, v); }
+        IBinder syu; @Override IBinder service(String n) { return n.equals("syu") ? syu : null; }
         @Override boolean hasPip() { return true; }
         @Override void pipVisible(boolean on) { vis = on && !broken; }
         @Override boolean pipVisible() { return vis; }
@@ -416,15 +417,15 @@ public class ShotTest {
     @Test public void dim() throws Exception {
         FakeSys f = new FakeSys(); Sys.get = f; installAll(); music(); bus(); shadowOf(app).grantPermissions(Manifest.permission.ACCESS_FINE_LOCATION); open(); wait(600); phone(); 
         View card = q("Карточка навигатора"); wait(100);
-        View m = mask("VestaMask"); assertNotNull(m); wait(700); assertEquals(0x40000000, ((ColorDrawable) m.getBackground()).getColor());
+        View m = mask("VestaMask"); assertNotNull(m); wait(9500); assertEquals(0x40000000, ((ColorDrawable) m.getBackground()).getColor());
         WindowManager.LayoutParams p = (WindowManager.LayoutParams) m.getLayoutParams(); int[] at = new int[2]; card.getLocationOnScreen(at);
         assertTrue((p.flags & WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE) != 0 && (p.flags & WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE) != 0);
         assertEquals(at[0], p.x); assertEquals(at[1], p.y); assertEquals(card.getWidth(), p.width); assertEquals(card.getHeight(), p.height); shotAll("19-dim", card);
         tap("Приложения"); assertNull(mask("VestaMask")); act.onBackPressed(); wait(600); assertNotNull(mask("VestaMask")); shotAll("20-loading", card); assertEquals(0xFF18191B, ((ColorDrawable) mask("VestaMask").getBackground()).getColor());
         wait(1300); assertEquals(0x40000000, ((ColorDrawable) mask("VestaMask").getBackground()).getColor());
         tap("Навигация"); assertNull(mask("VestaMask")); ctl.pause(); ctl.resume(); wait(600); wait(1200); assertNotNull(mask("VestaMask")); ctl.pause(); assertNull(mask("VestaMask")); ctl.resume(); wait(600);
-        app.sendBroadcast(new Intent("com.lsec.pipdie")); settle(); assertNull(mask("VestaMask"));
-        tap("Настройки"); tap("Затемнение карты"); q("Сильнее"); tap("Затемнение карты"); act.onBackPressed(); wait(600); wait(5000); assertEquals(0, ((ColorDrawable) mask("VestaMask").getBackground()).getColor());
+        wait(4000); app.sendBroadcast(new Intent("com.lsec.pipdie")); settle(); assertNull(mask("VestaMask"));
+        tap("Настройки"); tap("Затемнение карты"); q("Сильнее"); tap("Затемнение карты"); act.onBackPressed(); wait(600); wait(10500); assertEquals(0, ((ColorDrawable) mask("VestaMask").getBackground()).getColor());
     }
 
     android.media.session.MediaController session;
@@ -482,6 +483,38 @@ public class ShotTest {
             Bitmap r = Apps.render(new BitmapDrawable(app.getResources(), b), 140); for (int[] q : new int[][]{{2, 70}, {137, 70}, {70, 2}, {70, 137}, {14, 14}}) { assertEquals("края заполнены", 255, r.getPixel(q[0], q[1]) >>> 24); if (kind != 2) assertEquals("поле не видно", 0xFF2050E0, r.getPixel(q[0], q[1])); }
             o.drawBitmap(r, at, 10, null); at += 160; }
         try (FileOutputStream f = new FileOutputStream(OUT + "/23-icons.png")) { sheet.compress(Bitmap.CompressFormat.PNG, 100, f); }
+    }
+
+    /** На экране «Данные машины» видно, что пришло с руля; плееру при этом лаунчер ничего не шлёт. */
+    @Test public void wheel() throws Exception {
+        FakeSys f = new FakeSys(); Sys.get = f; FakeMs panel = new FakeMs(), kit = new FakeMs(); kit.modules = new java.util.HashMap<>(); kit.modules.put(0, panel); f.syu = kit;
+        installAll(); music(); FakeMs m = bus(); open(); wait(600);
+        WheelKeys w = org.robolectric.util.ReflectionHelpers.getField(act, "wheel"); w.media(new KeyEvent(KeyEvent.ACTION_DOWN, 87)); assertTrue("вне экрана молчит", w.text().startsWith("нажмите"));
+        tap("Напряжение"); q("Данные машины"); assertTrue(w.text(), w.text().startsWith("нажмите"));
+        w.media(new KeyEvent(KeyEvent.ACTION_DOWN, 87)); w.media(new KeyEvent(KeyEvent.ACTION_UP, 87)); w.media(new KeyEvent(KeyEvent.ACTION_DOWN, 88));
+        panel.push(2, new int[]{224, 0}); panel.push(2, new int[]{224, 1}); can.push(90, 0); can.push(90, 5); for (int i = 0; i < 40; i++) can.push(12, 800 + i); can.push(91, 1); can.push(91, 2); settle();
+        String s = w.text(); assertTrue(s, s.startsWith("CAN 91=2")); act.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, 131)); settle(); assertTrue(w.text(), w.text().startsWith("экрану код 131")); shot("24-wheel");
+        act.onBackPressed(); settle(); assertTrue(panel.cb.isEmpty()); tap("Напряжение"); w.media(new KeyEvent(KeyEvent.ACTION_DOWN, 88)); w.media(new KeyEvent(KeyEvent.ACTION_DOWN, 87)); assertEquals("плееру «вперёд»,   плееру «назад»", w.text());
+    }
+
+    Bitmap under(int kind) { Bitmap b = Bitmap.createBitmap(2000, 1200, Bitmap.Config.ARGB_8888); Canvas g = new Canvas(b); g.drawColor(kind == 0 ? 0xFFFFFFFF : 0xFFF4F1EA); Paint p = new Paint(); p.setColor(kind == 0 ? 0xFFFFCC00 : 0xFFC8E0B0);
+        if (kind == 0) g.drawRect(1200, 400, 1500, 700, p); else for (int x = 0; x < 2000; x += 300) g.drawRect(x, 0, x + 140, 1200, p); return b; }
+
+    /** Загрузка держится, пока под ней белая заставка, и не пропадает от того, что лаунчер сам перезапустил Навигатор. */
+    @Test public void splash() throws Exception {
+        FakeSys f = new FakeSys(); Sys.get = f; f.props.put("sys.lsec.pip_rect", "822 126 1966 814"); f.props.put("persist.launcher.packagename", "ru.yandex.yandexnavi"); f.screen = under(0);
+        installAll(); music(); bus(); open(); wait(600); assertEquals(1, f.log.size()); app.sendBroadcast(new Intent("com.lsec.pipdie")); settle(); assertNotNull("свой перезапуск", mask("VestaMask"));
+        wait(12000); assertEquals("белая заставка закрыта", 0xFF18191B, ((ColorDrawable) mask("VestaMask").getBackground()).getColor());
+        f.screen = under(1); wait(1000); assertEquals(0xFF18191B, ((ColorDrawable) mask("VestaMask").getBackground()).getColor()); wait(2500); assertEquals("карта открыта", 0x40000000, ((ColorDrawable) mask("VestaMask").getBackground()).getColor());
+        String own = f.props.get("sys.lsec.pip_rect"); while (next() != null) { }
+        // Возврат на главный экран, пока строка состояния ещё на месте.
+        ViewGroup content = (ViewGroup) ((ViewGroup) ((ViewGroup) act.findViewById(android.R.id.content)).getChildAt(0)).getChildAt(0);
+        ctl.pause(); content.setPadding(0, 64, 0, 0); settle(); ctl.resume(); wait(1200); assertEquals("место не сдвинулось", own, f.props.get("sys.lsec.pip_rect")); content.setPadding(0, 0, 0, 0); settle(); wait(1000);
+        assertEquals(own, f.props.get("sys.lsec.pip_rect")); assertEquals("Навигатор не перезапущен", 1, f.log.size()); assertTrue(f.vis);
+        f.screen = under(0); ctl.pause(); ctl.resume(); wait(22500); assertEquals("не вечно", 0x40000000, ((ColorDrawable) mask("VestaMask").getBackground()).getColor());
+        // Музыка: карта остаётся на месте.
+        int stops = f.log.size(); org.robolectric.util.ReflectionHelpers.callInstanceMethod(act, "openHidden"); assertNotNull(mask("VestaCurtain")); ctl.pause(); ctl.stop(); wait(2000); assertTrue("карта не спрятана", f.vis); while (next() != null) { }
+        ctl.start(); ctl.resume(); wait(700); assertNull("пока снимок на экране, окно не трогаем", next()); wait(2000); assertNull(mask("VestaCurtain")); assertNull("Навигатор не запускали", next()); assertTrue(f.vis); assertEquals(stops, f.log.size());
     }
 
     @Test public void sun() {
