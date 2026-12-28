@@ -1,0 +1,6 @@
+build/
+*.keystore
+*.jks
+platform.pk8
+platform.x509.pem
+local.properties
