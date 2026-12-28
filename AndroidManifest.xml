@@ -1,14 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Обычная сборка. Для системной build.sh меняет имя пакета и подставляет sharedUserId и разрешения вместо меток. -->
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="ru.airat.vestahome" android:versionCode="5" android:versionName="2.0">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="ru.airat.vestahome" android:versionCode="6" android:versionName="2.1">
 <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="29"/>
 <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
 <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
 <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES"/>
+<uses-permission android:name="android.permission.READ_CALL_LOG"/>
 <!--SYSTEM-->
 <uses-feature android:name="android.hardware.location.gps" android:required="false"/>
 <uses-feature android:name="android.hardware.touchscreen" android:required="false"/>
-<application android:label="@string/app_name" android:icon="@mipmap/ic_launcher" android:theme="@style/Home" android:allowBackup="true" android:hardwareAccelerated="true">
+<application android:label="@string/app_name" android:icon="@mipmap/ic_launcher" android:theme="@style/Home" android:allowBackup="false" android:hardwareAccelerated="true">
 <activity android:name="ru.airat.vestahome.HomeActivity" android:launchMode="singleTask" android:clearTaskOnLaunch="true" android:stateNotNeeded="true" android:resizeableActivity="true" android:windowSoftInputMode="adjustPan"
  android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|smallestScreenSize|screenLayout|uiMode|density">
 <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.HOME"/><category android:name="android.intent.category.DEFAULT"/></intent-filter>

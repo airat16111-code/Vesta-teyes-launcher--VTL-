@@ -67,6 +67,7 @@ public class ShotTest {
     }
 
     void music() {
+        app.getSharedPreferences("home", 0).edit().putString("slot_music", "ru.yandex.music/ru.yandex.music.Main").commit();
         Settings.Secure.putString(app.getContentResolver(), "enabled_notification_listeners", new ComponentName(app, MediaAccess.class).flattenToString());
         MediaSession s = new MediaSession(app, "x");
         android.media.session.MediaController m = s.getController();
@@ -130,12 +131,13 @@ public class ShotTest {
         app.getSharedPreferences("home", 0).edit().putFloat("lat", 55.75f).putFloat("lon", 37.62f).putFloat("tripMeters", 12400).putLong("tripMoving", 36 * 60000L).putLong("tripAt", System.currentTimeMillis()).commit();
         shadowOf(app).grantPermissions(Manifest.permission.ACCESS_FINE_LOCATION);
         open(); fix(84);
-        shot("1-home-day");
+        phone(); fix(84); shot("1-home-day"); bt.cmds.clear();
         assertTrue((act.getWindow().getAttributes().flags & WindowManager.LayoutParams.FLAG_FULLSCREEN) != 0);
         assertTrue((act.getWindow().getDecorView().getSystemUiVisibility() & View.SYSTEM_UI_FLAG_FULLSCREEN) != 0);
         assertNull(byText(act.getWindow().getDecorView(), "Радио"));
         tap("Навигация"); assertEquals("ru.yandex.yandexnavi", launched());
-        tap("Телефон"); assertEquals("com.syu.bt", launched());
+        tap("Bluetooth-телефон"); assertEquals("com.syu.bt", launched()); tap("Телефон"); assertEquals("com.syu.bt", launched());
+        assertNull(byText(act.getWindow().getDecorView(), "Голосовой помощник"));
         tap("YouTube"); assertEquals("com.google.android.youtube", launched());
         tap("Приложения"); shot("2-apps"); q("Радио");
         tap("Закрыть"); assertNull(byText(act.getWindow().getDecorView(), "Радио"));
@@ -150,18 +152,14 @@ public class ShotTest {
         shot("3-home-night");
         app.getSharedPreferences("home", 0).edit().putString("night", "off").commit();
         shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(2)); settle();
-        tap("Ночной вид"); assertTrue(app.getSharedPreferences("home", 0).getString("night", "").matches("on|auto"));
-        tap("Ночной вид");
         tap("Карточка навигатора"); assertEquals("ru.yandex.yandexnavi", launched());
-        tap("Сменить плеер"); q("Кнопка «Плеер»: выберите приложение"); tap("Закрыть");
         tap("Настройки"); shot("4-settings-plain");
         tap("Главный экран по умолчанию"); assertEquals(Settings.ACTION_HOME_SETTINGS, launched());
     }
 
     @Test public void firstRun() throws Exception {
         open(); shot("5-first-run");
-        q("Нажмите, чтобы показать трек"); 
-        tap("Музыка"); assertEquals("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS", launched());
+        q("Плеер не выбран");
         tap("Навигация"); q("Кнопка «Навигация»: выберите приложение");
     }
 
@@ -208,19 +206,95 @@ public class ShotTest {
 
     /** Служба com.syu.ms: отвечает так же, как заглушки из framework.jar прошивки. */
     static class FakeMs extends Binder {
-        final java.util.Map<Integer, IBinder> cb = new java.util.TreeMap<>(); final java.util.Map<Integer, Integer> now = new java.util.HashMap<>(); IBinder module7;
+        final java.util.Map<Integer, IBinder> cb = new java.util.TreeMap<>(); final java.util.Map<Integer, Integer> now = new java.util.HashMap<>(); java.util.Map<Integer, IBinder> modules; final java.util.List<String> cmds = new java.util.ArrayList<>();
         @Override protected boolean onTransact(int w, Parcel in, Parcel out, int fl) throws RemoteException {
-            if (module7 != null) { in.enforceInterface("com.syu.ipc.IRemoteToolkit"); int n = in.readInt(); if (w != 1 || n != 7) throw new RemoteException(); out.writeNoException(); out.writeStrongBinder(module7); return true; }
-            in.enforceInterface("com.syu.ipc.IRemoteModule"); IBinder b = in.readStrongBinder(); int code = in.readInt();
+            if (modules != null) { in.enforceInterface("com.syu.ipc.IRemoteToolkit"); int n = in.readInt(); if (w != 1 || !modules.containsKey(n)) throw new RemoteException(); out.writeNoException(); out.writeStrongBinder(modules.get(n)); return true; }
+            in.enforceInterface("com.syu.ipc.IRemoteModule"); if (w == 1) { int c = in.readInt(); in.createIntArray(); in.createFloatArray(); String[] a = in.createStringArray(); cmds.add(c + (a == null ? "" : " " + a[0])); return true; } IBinder b = in.readStrongBinder(); int code = in.readInt();
             if (w == 3) { assertEquals(1, in.readInt()); cb.put(code, b); if (now.containsKey(code)) push(code, now.get(code)); } else if (w == 4) cb.remove(code); else throw new RemoteException();
             out.writeNoException(); return true;
         }
-        void push(int code, int v) { now.put(code, v); IBinder b = cb.get(code); if (b == null) return; Parcel in = Parcel.obtain(), out = Parcel.obtain();
-            in.writeInterfaceToken("com.syu.ipc.IModuleCallback"); in.writeInt(code); in.writeIntArray(new int[]{v}); in.writeFloatArray(null); in.writeStringArray(null);
+        void push(int code, int v) { now.put(code, v); push(code, new int[]{v}); }
+        void push(int code, int[] v, String... strs) { IBinder b = cb.get(code); if (b == null) return; Parcel in = Parcel.obtain(), out = Parcel.obtain();
+            in.writeInterfaceToken("com.syu.ipc.IModuleCallback"); in.writeInt(code); in.writeIntArray(v); in.writeFloatArray(null); in.writeStringArray(strs.length == 0 ? null : strs);
             try { b.transact(1, in, out, 0); out.readException(); } catch (RemoteException e) { throw new RuntimeException(e); } }
     }
+    void touch(int a, float x, float y) { MotionEvent e = MotionEvent.obtain(SystemClock.uptimeMillis(), SystemClock.uptimeMillis(), a, x, y, 0); act.getWindow().getDecorView().dispatchTouchEvent(e); e.recycle(); }
+    void poke(float x, float y, float slip) { touch(MotionEvent.ACTION_DOWN, x, y); touch(MotionEvent.ACTION_MOVE, x, y - slip); touch(MotionEvent.ACTION_UP, x, y - slip); wait(300); }
+
+    /** Нажатия мимо и с дрожанием пальца всё равно срабатывают. */
+    @Test public void taps() throws Exception {
+        installAll(); music(); bus(); open(); phone(); launched();
+        int[] at = new int[2]; View v = q("YouTube"); while (!v.isClickable()) v = (View) v.getParent(); v.getLocationOnScreen(at);
+        poke(at[0] + v.getWidth() / 2f, at[1] + v.getHeight() + 25, 0); assertEquals("чуть ниже кнопки", "com.google.android.youtube", launched());
+        ListView l = (ListView) find(act.getWindow().getDecorView(), ListView.class); l.getLocationOnScreen(at); bt.cmds.clear();
+        poke(at[0] + 200, at[1] + 180, 25); assertEquals("палец съехал", java.util.Arrays.asList("7 89170000002"), bt.cmds);
+        touch(MotionEvent.ACTION_DOWN, at[0] + 200, at[1] + 300); for (int i = 1; i < 9; i++) touch(MotionEvent.ACTION_MOVE, at[0] + 200, at[1] + 300 - i * 25); touch(MotionEvent.ACTION_UP, at[0] + 200, at[1] + 100); settle();
+        assertEquals("прокрутка не набирает", 1, bt.cmds.size()); assertTrue(l.getFirstVisiblePosition() > 0 || l.getChildAt(0).getTop() < 0);
+        tap("Приложения"); poke(1000, 60, 0); q("Закрыть"); GridView g = (GridView) find(act.getWindow().getDecorView(), GridView.class); assertNotNull(g);
+    }
+
+    boolean shown(String s) { return q(s).isShown(); }
+    /** Параметры двух известных адаптеров. */
+    @Test public void can() throws Exception {
+        installAll(); music(); FakeMs m = bus(); can.now.put(1000, 2621491); open();
+        assertFalse(shown("Температура двигателя")); assertEquals("слушаем только нужное", 9, can.cb.size());
+        can.push(45, 92); can.push(6, 34); can.push(12, 2150); can.push(11, 8420); can.push(7, 1405); can.push(8, 23817); can.push(21, 3); settle();
+        assertEquals("92", ((TextView) ((ViewGroup) q("Температура двигателя")).getChildAt(0)).getText().toString()); assertTrue(shown("Топливо")); q("об/мин");
+        assertEquals("84", ((TextView) ((ViewGroup) q("Скорость")).getChildAt(0)).getText().toString()); phone(); shot("17-can");
+        tap("Напряжение"); assertTrue(can.cb.size() > 200); shot("12-bus"); tap("Закрыть"); assertEquals(9, can.cb.size()); assertTrue(m.cb.containsKey(4));
+        can.push(45, 65536 - 12); settle(); assertEquals("-12", ((TextView) ((ViewGroup) q("Температура двигателя")).getChildAt(0)).getText().toString());
+        can.push(6, 200); settle(); assertFalse("такого бака нет", shown("Топливо"));
+        can.push(1000, 2818400); can.push(101, 78); can.push(107, 4120); can.push(103, 0xFFFFFF); settle(); assertFalse(shown("Температура двигателя")); q("7,8"); q("л/100"); q("412"); q("км запас");
+    }
+
+    FakeMs can, bt;
+    static String ago(long min) { return new java.text.SimpleDateFormat("yyyy/MM/dd HH:mm:ss").format(new java.util.Date(System.currentTimeMillis() - min * 60000)); }
+    void entry(int type, String... s) { bt.push(29, 4); bt.push(35, new int[]{type}, s); settle(); }
+    /** Телефон подключился и отдал три списка, как это делает com.syu.ms. */
+    void phone() {
+        bt.push(7, null, "1", "Galaxy S23"); bt.push(9, 2); wait(3100); assertEquals(java.util.Arrays.asList("35"), bt.cmds);
+        entry(1, "1", "Мама", "+79170000001", ago(64)); entry(1, "1", "", "84950000000", ago(3000)); bt.push(29, 3); wait(600); assertEquals("36", bt.cmds.get(1));
+        entry(2, "Александр Константинопольский", "89170000002", ago(20)); entry(2, "Шиномонтаж", "89170000003", ago(1500)); bt.push(29, 3); wait(600);
+        entry(3, "", "+79170000004", ago(5)); wait(6100);
+    }
+    String line(int i) { ListView l = (ListView) find(act.getWindow().getDecorView(), ListView.class); return String.valueOf(l.getAdapter().getView(i, null, l).getContentDescription()); }
+
+    /** Журнал подключённого телефона, набор одним нажатием, звонок на карточке и смена телефона. */
+    @Test public void phoneCard() throws Exception {
+        installAll(); bus(); open(); q("Не подключён по Bluetooth");
+        phone(); shot("13-calls");
+        ListView l = (ListView) find(act.getWindow().getDecorView(), ListView.class);
+        assertEquals(5, l.getAdapter().getCount()); assertEquals("Позвонить: +79170000004", line(0)); assertEquals("Позвонить: Александр Константинопольский", line(1)); assertEquals("Позвонить: Мама", line(2));
+        bt.cmds.clear(); l.performItemClick(l.getChildAt(2), 2, 2); settle(); assertEquals(java.util.Arrays.asList("7 89170000001"), bt.cmds);
+        bt.push(9, 3); bt.push(8, null, "1", "89170000001"); settle(); q("Мама\nНабор номера"); shot("14-dial");
+        assertFalse(q("Ответить").isShown()); bt.push(9, 5); wait(1100); assertTrue(((TextView) act.getWindow().getDecorView().findViewWithTag("phoneNote")).getText().toString().startsWith("Мама\nРазговор 0:0"));
+        tap("Завершить"); assertEquals("10", bt.cmds.get(1)); bt.push(9, 2); wait(100); assertEquals("Позвонить: Мама", line(0)); assertEquals(6, l.getAdapter().getCount());
+        bt.push(9, 4); bt.push(8, null, "1", "+79170000003"); settle(); q("Шиномонтаж\nВходящий вызов"); assertTrue(q("Ответить").isShown()); shot("15-ring"); tap("Ответить"); assertEquals("9", bt.cmds.get(2));
+        bt.push(9, 2); wait(100); assertEquals("Позвонить: Шиномонтаж", line(0));
+        // Прошивка без отдельных списков: журнал остаётся прежним, один раз спрашиваем книгу.
+        bt.cmds.clear(); wait(5100); wait(12100); wait(12100); wait(12100); wait(20100); assertEquals(java.util.Arrays.asList("35", "36", "37", "26"), bt.cmds); assertEquals(7, l.getAdapter().getCount());
+        bt.push(9, 0); settle(); q("Не подключён по Bluetooth"); assertFalse(l.isShown());
+        bt.push(7, null, "Другой"); bt.push(9, 2); settle(); assertFalse("чужой журнал не показываем", l.isShown());
+        ctl.pause(); ctl.stop(); ctl.destroy(); assertTrue(bt.cb.isEmpty());
+        assertEquals("84950000000", Phone.clean("8 (495) 000-00-00")); assertEquals("+4915112345678", Phone.clean("+49 151 12345678")); assertEquals("112", Phone.clean("112"));
+    }
+
+    /** Карточка показывает только выбранный плеер, кнопки занимают её низ целиком. */
+    @Test public void playerCard() throws Exception {
+        installAll(); music(); app.getSharedPreferences("home", 0).edit().remove("slot_music").commit(); open();
+        q("Плеер не выбран"); shot("16-no-player"); tap("Играть или пауза"); q("Кнопка «Плеер»: выберите приложение");
+        GridView g = (GridView) find(act.getWindow().getDecorView(), GridView.class); int at = -1;
+        for (int i = 0; i < g.getAdapter().getCount(); i++) if (((Apps.App) g.getAdapter().getItem(i)).label.equals("Яндекс Музыка")) at = i;
+        g.performItemClick(null, at, at); settle(); q("Дальняя дорога");
+        View prev = q("Предыдущий трек"), play = q("Играть или пауза"), next = q("Следующий трек"), card = (View) prev.getParent().getParent();
+        assertEquals("без зазоров", card.getWidth(), prev.getWidth() + play.getWidth() + next.getWidth()); assertTrue(prev.getHeight() >= 260); assertEquals(card.getHeight(), ((View) prev.getParent()).getBottom());
+        card.performLongClick(); settle(); g = (GridView) find(act.getWindow().getDecorView(), GridView.class); g.performItemClick(null, 0, 0); settle();
+        assertNull("чужой трек не показываем", byText(act.getWindow().getDecorView(), "Дальняя дорога"));
+        tap("Настройки"); tap("Плеер на главном экране"); q("Кнопка «Плеер»: выберите приложение");
+    }
+
     FakeMs bus() {
-        FakeMs m = new FakeMs(), t = new FakeMs(); t.module7 = new FakeMs(); ((FakeMs) t.module7).now.put(1000, 2818400); m.now.put(114, 138);
+        FakeMs m = new FakeMs(), t = new FakeMs(); can = new FakeMs(); can.now.put(1000, 2818400); bt = new FakeMs(); t.modules = new java.util.HashMap<>(); t.modules.put(7, can); t.modules.put(2, bt); m.now.put(114, 138);
         shadowOf(app).setComponentNameAndServiceForBindServiceForIntent(new Intent("com.syu.ms.main").setPackage("com.syu.ms"), new ComponentName("com.syu.ms", "app.ModuleService"), m);
         shadowOf(app).setComponentNameAndServiceForBindServiceForIntent(new Intent("com.syu.ms.toolkit").setPackage("com.syu.ms"), new ComponentName("com.syu.ms", "app.ToolkitService"), t);
         return m;
@@ -239,7 +313,7 @@ public class ShotTest {
         assertEquals(at[0] + " " + at[1] + " " + (at[0] + card.getWidth()) + " " + (at[1] + card.getHeight()), f.props.get("sys.lsec.pip_rect"));
         assertEquals("старое окно закрыто один раз", java.util.Arrays.asList("stop ru.yandex.yandexnavi"), f.log);
         wait(2000); assertTrue(f.vis); assertNull("не открывать повторно", next());
-        fix(84); shot("0-home");
+        phone(); fix(84); shot("0-home");
         tap("Приложения"); assertFalse(f.vis); wait(1500); assertFalse("карта не лезет на список", f.vis); assertNull(next());
         act.onBackPressed(); wait(600); assertTrue(f.vis); assertTrue(next().getBooleanExtra("force_pip", false));
         tap("YouTube"); assertFalse(f.vis); assertEquals("com.google.android.youtube", next().getComponent().getPackageName());

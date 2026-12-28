@@ -1,34 +1,25 @@
 package ru.airat.vestahome;
 
-import android.content.ComponentName;
 import android.content.Context;
-import android.content.Intent;
-import android.content.ServiceConnection;
-import android.os.Binder;
 import android.os.Handler;
-import android.os.IBinder;
 import android.os.Looper;
-import android.os.Parcel;
-import android.os.RemoteException;
-import android.util.Log;
 
 import java.util.Map;
 import java.util.TreeMap;
 
 /**
  * Данные машины от службы прошивки com.syu.ms: провод подсветки (загорается с габаритами и ближним светом)
- * и напряжение сети. Остальные коды зависят от CAN-адаптера, их показывает экран «Данные машины».
+ * и напряжение сети. Остальное приходит через CAN-адаптер, если он установлен. Коды у адаптеров разные,
+ * поэтому расшифрованы только два: с номером протокола 51 и WC2 с номером 352,
+ * где есть отдельный профиль «LADA VESTA 23». Для остальных экран «Данные машины» показывает сырые коды.
  */
-final class Car {
+final class Car implements Link.Sink {
     interface Listener { void onCar(); }
 
     static final int LIGHTS = 4, VOLTS = 114, CAN_ID = 1000;
-    private static final String PKG = "com.syu.ms", MODULE = "com.syu.ipc.IRemoteModule",
-            TOOLKIT = "com.syu.ipc.IRemoteToolkit", CALLBACK = "com.syu.ipc.IModuleCallback";
     private static final int CAN_MODULE = 7;
-    private static final long SETTLE = 1500, RETRY = 5000;
+    private static final long SETTLE = 1500;
 
-    private final Context c;
     private final Listener listener;
     private final Handler h = new Handler(Looper.getMainLooper());
 
@@ -42,17 +33,20 @@ final class Car {
     private final Link main, can;
 
     Car(Context c, Listener l) {
-        this.c = c;
         this.listener = l;
-        main = new Link("com.syu.ms.main", -1, mainData, new int[]{LIGHTS, VOLTS});
-        can = new Link("com.syu.ms.toolkit", CAN_MODULE, canData, new int[0]);
+        main = new Link(c, "com.syu.ms.main", -1, this, new int[]{LIGHTS, VOLTS});
+        can = new Link(c, "com.syu.ms.toolkit", CAN_MODULE, this, new int[]{CAN_ID});
     }
 
-    void start() { main.bind(); }
+    void start() {
+        main.bind();
+        can.codes = new int[]{CAN_ID};
+        can.bind();
+    }
 
     void stop() {
-        watch(false);
         main.unbind();
+        can.unbind();
         h.removeCallbacksAndMessages(null);
     }
 
@@ -65,25 +59,69 @@ final class Car {
 
     /** Подписка на все коды сразу, только для экрана данных. */
     void watch(boolean on) {
-        if (on) {
-            int[] all = new int[201], canAll = new int[257];
-            for (int i = 0; i < all.length; i++) all[i] = i;
-            for (int i = 0; i < canAll.length - 1; i++) canAll[i] = i;
-            canAll[256] = CAN_ID;
-            can.codes = canAll;
-            can.bind();
-            main.subscribe(all);
-        } else {
-            can.unbind();
+        for (int i = 0; i <= 256; i++) {
+            main.watch(i, on);
+            can.watch(i, on);
         }
     }
 
-    private void got(Link from, int code, int[] ints, float[] floats, String[] strs) {
+    // ---------- CAN ----------
+
+    private static final int BOX_51 = 51, WC2 = 352;
+    private final Map<Integer, Integer> canInts = new TreeMap<>();
+    int canId;
+
+    private void canFound(int id) {
+        if (id == canId) return;
+        canId = id;
+        canInts.clear();
+        int box = id & 0xFFFF;
+        can.codes = box == BOX_51 ? new int[]{CAN_ID, 6, 7, 8, 11, 12, 21, 22, 45}
+                : box == WC2 ? new int[]{CAN_ID, 101, 102, 103, 107} : new int[]{CAN_ID};
+        for (int code : can.codes) if (code != CAN_ID) can.watch(code, true);
+    }
+
+    /** Значение кода или 0, если адаптер другой, молчит или прислал «нет данных». */
+    private int can(int box, int code) {
+        Integer v = (canId & 0xFFFF) == box ? canInts.get(code) : null;
+        return v == null || v == 0xFFFF || v == 0xFFFFFF ? 0 : v;
+    }
+
+    /** Температура двигателя, °C. Отрицательная приходит шестнадцатью битами со знаком. */
+    int engineTemp() { return (short) can(BOX_51, 45); }
+
+    /** Топливо в баке, литры. В баке Весты 55 литров, большее значение неверно. */
+    int fuel() {
+        int v = can(BOX_51, 6);
+        return v > 55 ? 0 : v;
+    }
+
+    int rpm() { return can(BOX_51, 12); }
+    int canSpeed() { return can(BOX_51, 11) / 100; }
+    int mileage() { return can(BOX_51, 8); }
+    int faults() { return can(BOX_51, 22); }
+    float canVolts() { return can(BOX_51, 7) / 100f; }
+
+    String gear() {
+        int v = can(BOX_51, 21);
+        return v < 1 || v > 5 ? "" : "PNDRM".substring(v - 1, v);
+    }
+
+    /** Средний расход, л/100 км. */
+    float consumption() { return can(WC2, 101) / 10f; }
+    float averageSpeed() { return can(WC2, 102) / 10f; }
+    float distance() { return can(WC2, 103) / 10f; }
+    float range() { return can(WC2, 107) / 10f; }
+
+    @Override public void got(Link from, int code, int[] ints, float[] floats, String[] strs) {
         StringBuilder s = new StringBuilder();
         if (ints != null) for (int i : ints) s.append(s.length() > 0 ? "," : "").append(i);
         if (floats != null) for (float f : floats) s.append(s.length() > 0 ? "," : "").append(f);
         if (strs != null) for (String x : strs) s.append(s.length() > 0 ? "," : "").append(x);
-        from.data.put(code, s.length() > 24 ? s.substring(0, 24) + "…" : s.toString());
+        (from == main ? mainData : canData).put(code, s.length() > 24 ? s.substring(0, 24) + "…" : s.toString());
+        if (from == can && ints != null && ints.length > 0) {
+            if (code == CAN_ID) canFound(ints[0]); else canInts.put(code, ints[0]);
+        }
         if (from == main && ints != null && ints.length > 0) {
             if (code == VOLTS) volts = ints[0];
             if (code == LIGHTS) {
@@ -102,126 +140,4 @@ final class Car {
             listener.onCar();
         }
     };
-
-    /** Одно подключение к службе. Классы com.syu.ipc есть только в прошивке, поэтому обмен идёт напрямую. */
-    private final class Link extends Binder implements ServiceConnection {
-        final String action;
-        final int number;
-        final Map<Integer, String> data;
-        int[] codes;
-        IBinder module;
-        private boolean wanted, bound;
-
-        Link(String action, int number, Map<Integer, String> data, int[] codes) {
-            this.action = action;
-            this.number = number;
-            this.data = data;
-            this.codes = codes;
-        }
-
-        private final Runnable retry = new Runnable() { @Override public void run() { bind(); } };
-
-        void bind() {
-            wanted = true;
-            h.removeCallbacks(retry);
-            if (bound) return;
-            try {
-                bound = c.bindService(new Intent(action).setPackage(PKG), this, Context.BIND_AUTO_CREATE);
-                if (!bound) c.unbindService(this);
-            } catch (RuntimeException e) {
-                bound = false;
-            }
-            // При включении магнитолы служба может подняться позже нас.
-            if (!bound && installed()) h.postDelayed(retry, RETRY);
-        }
-
-        void unbind() {
-            wanted = false;
-            h.removeCallbacks(retry);
-            for (int code : codes) send(4, code);
-            module = null;
-            if (bound) c.unbindService(this);
-            bound = false;
-        }
-
-        private boolean installed() {
-            try {
-                c.getPackageManager().getPackageInfo(PKG, 0);
-                return true;
-            } catch (android.content.pm.PackageManager.NameNotFoundException e) {
-                return false;
-            }
-        }
-
-        @Override public void onServiceConnected(ComponentName n, IBinder b) {
-            module = number < 0 ? b : pick(b);
-            subscribe(codes);
-        }
-
-        @Override public void onServiceDisconnected(ComponentName n) { module = null; }
-
-        @Override public void onBindingDied(ComponentName n) {
-            module = null;
-            if (bound) c.unbindService(this);
-            bound = false;
-            if (wanted) h.postDelayed(retry, RETRY);
-        }
-
-        private IBinder pick(IBinder toolkit) {
-            Parcel in = Parcel.obtain(), out = Parcel.obtain();
-            try {
-                in.writeInterfaceToken(TOOLKIT);
-                in.writeInt(number);
-                toolkit.transact(1, in, out, 0);
-                out.readException();
-                return out.readStrongBinder();
-            } catch (RemoteException | RuntimeException e) {
-                Log.w("Vesta", action, e);
-                return null;
-            } finally {
-                in.recycle();
-                out.recycle();
-            }
-        }
-
-        void subscribe(int[] list) {
-            for (int code : list) send(3, code);
-        }
-
-        /** 3 подписаться на код, 4 отписаться. */
-        private void send(int what, int code) {
-            if (module == null) return;
-            Parcel in = Parcel.obtain(), out = Parcel.obtain();
-            try {
-                in.writeInterfaceToken(MODULE);
-                in.writeStrongBinder(this);
-                in.writeInt(code);
-                if (what == 3) in.writeInt(1);      // сразу прислать текущее значение
-                module.transact(what, in, out, 0);
-                out.readException();
-            } catch (RemoteException | RuntimeException e) {
-                Log.w("Vesta", action + " " + code, e);
-            } finally {
-                in.recycle();
-                out.recycle();
-            }
-        }
-
-        @Override protected boolean onTransact(int what, Parcel in, Parcel out, int flags) throws RemoteException {
-            if (what == INTERFACE_TRANSACTION) {
-                if (out != null) out.writeString(CALLBACK);
-                return true;
-            }
-            if (what != 1) return super.onTransact(what, in, out, flags);
-            in.enforceInterface(CALLBACK);
-            final int code = in.readInt();
-            final int[] ints = in.createIntArray();
-            final float[] floats = in.createFloatArray();
-            final String[] strs = in.createStringArray();
-            if (out != null) out.writeNoException();
-            final Link me = this;
-            h.post(new Runnable() { @Override public void run() { got(me, code, ints, floats, strs); } });
-            return true;
-        }
-    }
 }

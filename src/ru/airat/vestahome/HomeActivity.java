@@ -37,7 +37,7 @@ import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 
-public class HomeActivity extends Activity implements Player.Listener, Gps.Listener, Car.Listener {
+public class HomeActivity extends Activity implements Player.Listener, Gps.Listener, Car.Listener, Phone.Listener {
     private static final int FAV_COUNT = 5;
     private static final Locale RU = new Locale("ru");
 
@@ -47,16 +47,20 @@ public class HomeActivity extends Activity implements Player.Listener, Gps.Liste
     private Player player;
     private Gps gps;
     private Car car;
+    private Phone phone;
     private Ui ui;
 
-    private FrameLayout root, content, overlay;
+    private TapLayout root;
+    private FrameLayout content, overlay;
     private int builtW, builtH;
     private boolean resumed, narrow, loading, reload, openingFull, mapFailed;
     private int tries;
 
-    private ImageView art, artIcon, playBtn, turn;
-    private TextView title, artist, clock, date, speed, volts, trip, tripTime, phoneName, navBig, navText, eta, left, time;
-    private ImageView slotIcon;
+    private ImageView art, playBtn, turn;
+    private TextView title, artist, clock, date, speed, volts, trip, tripTime, engine, fuel, extra, phoneHead, phoneNote, navBig, navText, eta, left, time;
+    private android.widget.ListView callList;
+    private LinearLayout callKeys;
+    private ImageView answerBtn;
     private View artShade, railBg;
     private LinearLayout favRow, navFacts, navButtons;
     private FrameLayout navFrame;
@@ -76,12 +80,15 @@ public class HomeActivity extends Activity implements Player.Listener, Gps.Liste
         apps.onLaunch = new Runnable() { @Override public void run() { navWindow.hide(); } };
         car = new Car(this, this);
         car.start();
+        phone = new Phone(this, this);
+        phone.start();
+        player.bind(playerPkg());
         if (Sys.get.system()) Sys.get.prop(Sys.LAUNCHER, getPackageName());
 
         // Флаг окна нужен вместе с флагами вида: он действует и тогда, когда фокус у карты Навигатора.
         getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_FULLSCREEN);
         fullscreen();
-        root = new FrameLayout(this);
+        root = new TapLayout(this);
         content = new FrameLayout(this);
         railBg = new View(this);
         root.addView(railBg, new FrameLayout.LayoutParams(0, 0));
@@ -147,6 +154,7 @@ public class HomeActivity extends Activity implements Player.Listener, Gps.Liste
         unregisterReceiver(packages);
         unregisterReceiver(pipDied);
         car.stop();
+        phone.stop();
         gps.stop();
         super.onDestroy();
     }
@@ -230,6 +238,7 @@ public class HomeActivity extends Activity implements Player.Listener, Gps.Liste
     @Override public void onRequestPermissionsResult(int code, String[] p, int[] r) {
         gps.start();
         onGps();
+        if (code == 2) phone.refresh();
     }
 
     private void askGps() {
@@ -243,6 +252,7 @@ public class HomeActivity extends Activity implements Player.Listener, Gps.Liste
             if (ui.night != isNight() && overlay == null) { build(); return; }
             showTime();
             onGps();
+            if (phone.inCall()) onPhone();
         }
     };
 
@@ -267,9 +277,11 @@ public class HomeActivity extends Activity implements Player.Listener, Gps.Liste
         closeOverlay();
         narrow = builtW < builtH * 1.25f;    // половина экрана в режиме двух приложений
         ui = new Ui(this, Math.min(builtW / (narrow ? 1000f : 2000f), (builtH + content.getPaddingTop()) / 1200f), isNight());
+        root.reach = ui.px(60);
+        root.wobble = ui.px(30);
         root.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[]{ui.bgTop, ui.bgBottom}));
         content.removeAllViews();
-        date = speed = volts = trip = tripTime = phoneName = null;
+        date = speed = volts = trip = tripTime = engine = fuel = extra = phoneHead = null;
         navFrame = null;
         shownArt = null;
 
@@ -282,37 +294,27 @@ public class HomeActivity extends Activity implements Player.Listener, Gps.Liste
         railBg.setLayoutParams(new FrameLayout.LayoutParams(content.getPaddingLeft() + railW, ViewGroup.LayoutParams.MATCH_PARENT));
 
         LinearLayout main = ui.col();
-        main.setPadding(ui.px(30), 0, ui.px(32), ui.px(46));
-        // Наверху место строки состояния. Если прошивка её не показывает, рисуем дату сами.
-        if (content.getPaddingTop() == 0) {
-            date = ui.text("", 34, ui.dim, ui.regular());
-            date.setGravity(Gravity.CENTER_VERTICAL | Gravity.END);
-            main.addView(date, Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, ui.px(118), 0));
-        } else {
-            main.addView(ui.gap(1, 24));
+        main.setPadding(ui.px(24), 0, ui.px(24), ui.px(28));
+        main.addView(carStrip(), Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, ui.px(88), 0));
+
+        // Карта занимает всё, что можно: слева узкий столбец с музыкой и телефоном, под картой один ряд приложений.
+        LinearLayout side = ui.col();
+        LinearLayout wide = ui.col();
+        side.addView(musicCard(), Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+        LinearLayout lower = narrow ? side : wide;
+        side.addView(ui.gap(1, 24));
+        if (!narrow) {
+            side.addView(phoneCard(), Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, ui.px(440), 0));
+            wide.addView(navCard(), Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+            wide.addView(ui.gap(1, 24));
         }
+        lower.addView(appsCard(), Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, ui.px(236), 0));
         LinearLayout cards = ui.row();
+        cards.addView(side, narrow ? Ui.lp(0, ViewGroup.LayoutParams.MATCH_PARENT, 1) : Ui.lp(ui.px(500), ViewGroup.LayoutParams.MATCH_PARENT, 0));
         if (!narrow) {
-            cards.addView(carCard(), Ui.lp(ui.px(186), ViewGroup.LayoutParams.MATCH_PARENT, 0));
-            cards.addView(ui.gap(30, 1));
+            cards.addView(ui.gap(24, 1));
+            cards.addView(wide, Ui.lp(0, ViewGroup.LayoutParams.MATCH_PARENT, 1));
         }
-        LinearLayout grid = ui.col();
-        LinearLayout top = ui.row();
-        top.addView(musicCard(), Ui.lp(0, ViewGroup.LayoutParams.MATCH_PARENT, 504));
-        if (!narrow) {
-            top.addView(ui.gap(30, 1));
-            top.addView(navCard(), Ui.lp(0, ViewGroup.LayoutParams.MATCH_PARENT, 1090));
-        }
-        grid.addView(top, Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
-        grid.addView(ui.gap(1, 30));
-        LinearLayout bottom = ui.row();
-        bottom.addView(appsCard(), Ui.lp(0, ViewGroup.LayoutParams.MATCH_PARENT, 965));
-        if (!narrow) {
-            bottom.addView(ui.gap(30, 1));
-            bottom.addView(phoneCard(), Ui.lp(0, ViewGroup.LayoutParams.MATCH_PARENT, 682));
-        }
-        grid.addView(bottom, Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, ui.px(338), 0));
-        cards.addView(grid, Ui.lp(0, ViewGroup.LayoutParams.MATCH_PARENT, 1));
         main.addView(cards, Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
         page.addView(main, Ui.lp(0, ViewGroup.LayoutParams.MATCH_PARENT, 1));
         content.addView(page, match());
@@ -325,7 +327,7 @@ public class HomeActivity extends Activity implements Player.Listener, Gps.Liste
         loadApps();
     }
 
-    /** Левая полоса как у Teyes: часы, голос, настройки, приложения и навигация внизу. */
+    /** Левая полоса как у Teyes: часы, телефон, настройки, приложения и навигация внизу. */
     private View rail() {
         LinearLayout r = ui.col();
         r.setGravity(Gravity.CENTER_HORIZONTAL);
@@ -333,7 +335,11 @@ public class HomeActivity extends Activity implements Player.Listener, Gps.Liste
         clock.setEllipsize(null);
         clock.setGravity(Gravity.CENTER);
         r.addView(clock, Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, ui.px(content.getPaddingTop() == 0 ? 170 : 120), 0));
-        slotButton(railButton(r, R.drawable.ic_voice, "Голосовой помощник", 104), "Голосовой помощник", Apps.VOICE);
+        View tel = railButton(r, R.drawable.ic_bt_phone, "Bluetooth-телефон", 92);
+        slotButton(tel, "Bluetooth-телефон", Apps.PHONE);
+        tel.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { openPhone(); }
+        });
         railButton(r, R.drawable.ic_settings, "Настройки", 82).setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { showSettings(); }
         });
@@ -376,7 +382,7 @@ public class HomeActivity extends Activity implements Player.Listener, Gps.Liste
                 Apps.App a = apps.slot(key);
                 if (a != null) {
                     if (!apps.launch(a)) toast("Не удалось открыть «" + a.label + "»");
-                } else if (!key.equals(Apps.VOICE) || !apps.launch(new Intent(Intent.ACTION_VOICE_COMMAND))) {
+                } else {
                     pickSlot(label, key, true);
                 }
             }
@@ -391,7 +397,8 @@ public class HomeActivity extends Activity implements Player.Listener, Gps.Liste
             @Override public void on(Apps.App a) {
                 apps.assign(key, a);
                 closeOverlay();
-                showPhone();
+                player.bind(playerPkg());
+                onPlayer();
                 showRoute();
                 if (open) apps.launch(a);
             }
@@ -403,6 +410,9 @@ public class HomeActivity extends Activity implements Player.Listener, Gps.Liste
         card.setBackground(ui.panelBg());
         card.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { openPlayer(); }
+        });
+        card.setOnLongClickListener(new View.OnLongClickListener() {
+            @Override public boolean onLongClick(View v) { pickSlot("Плеер", Apps.MUSIC, false); return true; }
         });
 
         final android.graphics.Path corners = new android.graphics.Path();
@@ -425,87 +435,75 @@ public class HomeActivity extends Activity implements Player.Listener, Gps.Liste
 
         LinearLayout body = ui.col();
         body.setPadding(ui.px(44), ui.px(30), ui.px(28), ui.px(38));
-        LinearLayout head = ui.row();
         title = ui.text("", 42, ui.text, ui.medium());
-        head.addView(title, Ui.lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        ImageView source = ui.icon(R.drawable.ic_note, 80, ui.dim);
-        source.setPadding(ui.px(16), ui.px(16), ui.px(16), ui.px(16));
-        source.setContentDescription("Сменить плеер");
-        source.setBackground(ui.button(0, 0, 22));
-        source.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { pickSlot("Плеер", Apps.MUSIC, true); }
-        });
-        head.addView(source);
-        body.addView(head, wide());
+        body.addView(title, wide());
         body.addView(ui.gap(1, 8));
         artist = ui.text("", 30, ui.dim, ui.regular());
         artist.setSingleLine(false);
         artist.setMaxLines(2);
         body.addView(artist, wide());
 
-        FrameLayout mid = new FrameLayout(this);
-        artIcon = ui.icon(R.drawable.ic_note, 190, ui.faint);
-        mid.addView(artIcon, new FrameLayout.LayoutParams(ui.px(190), ui.px(190), Gravity.CENTER));
-        body.addView(mid, Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
-
-        LinearLayout keys = ui.row();
-        keys.addView(mediaKey(R.drawable.ic_prev, "Предыдущий трек", 58, new Runnable() { @Override public void run() { player.prev(); } }), Ui.lp(0, ui.px(130), 1));
-        playBtn = mediaKey(R.drawable.ic_play, "Играть или пауза", 72, new Runnable() { @Override public void run() { player.toggle(); } });
-        playBtn.setBackground(ui.button(0x26FFFFFF, 0, 65));
-        keys.addView(playBtn, Ui.lp(ui.px(130), ui.px(130), 0));
-        keys.addView(mediaKey(R.drawable.ic_next, "Следующий трек", 58, new Runnable() { @Override public void run() { player.next(); } }), Ui.lp(0, ui.px(130), 1));
-        body.addView(keys, wide());
+        body.addView(new View(this), Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
         card.addView(body, match());
+
+        // Кнопки делят нижнюю часть карточки без зазоров до самых краёв, чтобы попадать не глядя.
+        LinearLayout keys = ui.row();
+        mediaKey(keys, R.drawable.ic_prev, "Предыдущий трек", 73, new Runnable() { @Override public void run() { player.prev(); } });
+        playBtn = mediaKey(keys, R.drawable.ic_play, "Играть или пауза", 90, new Runnable() { @Override public void run() { player.toggle(); } });
+        mediaKey(keys, R.drawable.ic_next, "Следующий трек", 73, new Runnable() { @Override public void run() { player.next(); } });
+        card.addView(keys, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ui.px(270), Gravity.BOTTOM));
         return card;
     }
 
-    private ImageView mediaKey(int icon, String label, float size, final Runnable run) {
-        ImageView v = ui.icon(icon, size, ui.text);
-        int pad = (ui.px(130) - ui.px(size)) / 2;
-        v.setPadding(0, pad, 0, pad);
-        v.setContentDescription(label);
-        v.setBackground(ui.button(0, 0, 22));
-        v.setFocusable(true);
-        v.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View x) { run.run(); }
+    /** Нажимается вся треть карточки; круг у средней кнопки только рисунок. */
+    private ImageView mediaKey(LinearLayout row, int icon, String label, float size, final Runnable run) {
+        FrameLayout zone = new FrameLayout(this);
+        zone.setContentDescription(label);
+        zone.setBackground(ui.button(0, 0, 22));
+        zone.setClickable(true);
+        zone.setFocusable(true);
+        zone.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View x) {
+                if (playerPkg() == null) pickSlot("Плеер", Apps.MUSIC, false); else run.run();
+            }
         });
+        ImageView v = ui.icon(icon, size, ui.text);
+        boolean main = icon == R.drawable.ic_play;
+        int side = ui.px(main ? 162 : size), in = main ? (side - ui.px(size)) / 2 : 0;
+        v.setPadding(in, in, in, in);
+        if (main) v.setBackground(ui.box(0x26FFFFFF, 0, 81));
+        zone.addView(v, new FrameLayout.LayoutParams(side, side, Gravity.CENTER));
+        row.addView(zone, Ui.lp(0, ViewGroup.LayoutParams.MATCH_PARENT, 1));
         return v;
     }
 
-    /** Узкий столбец рядом с полосой: скорость, напряжение, поездка и свет. Нет данных, стоит прочерк. */
-    private View carCard() {
-        LinearLayout card = ui.col();
-        card.setBackground(ui.panelBg());
-        card.setPadding(0, ui.px(18), 0, ui.px(18));
-        speed = param(card, "км/ч", 80, "Скорость", new Runnable() {
-            @Override public void run() { if (!gps.allowed()) fixGps(); }
-        });
-        volts = param(card, "вольт", 50, "Напряжение", new Runnable() { @Override public void run() { showBus(); } });
-        Runnable reset = new Runnable() { @Override public void run() { showTrip(); } };
-        trip = param(card, "км", 50, "Путь за поездку", reset);
-        tripTime = param(card, "в пути", 50, "Время в пути", reset);
-
-        LinearLayout b = ui.col();
-        b.setGravity(Gravity.CENTER);
-        b.setContentDescription("Ночной вид");
-        b.setBackground(ui.button(0, 0, 22));
-        b.setFocusable(true);
-        b.addView(ui.icon(R.drawable.ic_lights, 66, ui.night ? ui.text : ui.dim));
-        b.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View x) {
-                boolean on = !ui.night;
-                prefs.edit().putString("night", on == autoNight() ? "auto" : on ? "on" : "off").apply();
-                build();
-                placeNavigator();
-            }
-        });
-        card.addView(b, Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, 0, 0.8f));
-        return card;
+    /** Строка над карточками: параметры машины слева, дата справа. Нет данных, стоит прочерк. */
+    private View carStrip() {
+        LinearLayout strip = ui.row();
+        if (!narrow) {
+            speed = param(strip, "км/ч", 60, "Скорость", new Runnable() {
+                @Override public void run() { if (!gps.allowed()) fixGps(); }
+            });
+            volts = param(strip, "В", 44, "Напряжение", new Runnable() { @Override public void run() { showBus(); } });
+            Runnable reset = new Runnable() { @Override public void run() { showTrip(); } };
+            trip = param(strip, "км", 44, "Путь за поездку", reset);
+            tripTime = param(strip, "в пути", 44, "Время в пути", reset);
+            // Эти появляются, только когда их прислал CAN-адаптер.
+            Runnable bus = new Runnable() { @Override public void run() { showBus(); } };
+            engine = param(strip, "°C", 44, "Температура двигателя", bus);
+            fuel = param(strip, "л", 44, "Топливо", bus);
+            extra = param(strip, "", 44, "Обороты или расход", bus);
+        }
+        date = ui.text("", 34, ui.dim, ui.regular());
+        date.setGravity(Gravity.CENTER_VERTICAL | Gravity.END);
+        date.setPadding(0, 0, ui.px(12), 0);
+        strip.addView(date, Ui.lp(0, ViewGroup.LayoutParams.MATCH_PARENT, 1));
+        return strip;
     }
 
-    private TextView param(LinearLayout card, String unit, float size, String label, final Runnable run) {
-        LinearLayout l = ui.col();
-        l.setGravity(Gravity.CENTER);
+    private TextView param(LinearLayout strip, String unit, float size, String label, final Runnable run) {
+        LinearLayout l = ui.row();
+        l.setPadding(ui.px(22), 0, ui.px(26), 0);
         l.setContentDescription(label);
         l.setBackground(ui.button(0, 0, 22));
         l.setFocusable(true);
@@ -513,18 +511,10 @@ public class HomeActivity extends Activity implements Player.Listener, Gps.Liste
             @Override public void onClick(View v) { run.run(); }
         });
         TextView v = ui.text("–", size, ui.text, ui.medium());
-        v.setGravity(Gravity.CENTER);
-        l.addView(v, wide());
-        l.addView(ui.gap(1, 4));
-        TextView u = ui.text(unit, 26, ui.dim, ui.regular());
-        u.setGravity(Gravity.CENTER);
-        l.addView(u, wide());
-        card.addView(l, Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, 0, size > 60 ? 1.25f : 1));
-        View line = new View(this);
-        line.setBackgroundColor(ui.panelEdge);
-        LinearLayout.LayoutParams p = Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, ui.px(1.5f)), 0);
-        p.leftMargin = p.rightMargin = ui.px(28);
-        card.addView(line, p);
+        l.addView(v);
+        l.addView(ui.gap(10, 1));
+        l.addView(ui.text(unit, 28, ui.dim, ui.regular()));
+        strip.addView(l, Ui.lp(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT, 0));
         return v;
     }
 
@@ -587,7 +577,7 @@ public class HomeActivity extends Activity implements Player.Listener, Gps.Liste
         b.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { run.run(); }
         });
-        LinearLayout.LayoutParams p = Ui.lp(0, ui.px(100), 1);
+        LinearLayout.LayoutParams p = Ui.lp(0, ui.px(136), 1);
         if (navButtons.getChildCount() > 0) p.leftMargin = ui.px(20);
         navButtons.addView(b, p);
     }
@@ -687,59 +677,200 @@ public class HomeActivity extends Activity implements Player.Listener, Gps.Liste
             float v = car.voltage(prefs.getInt("voltsAdd", 4));
             set(volts, v == 0 ? "–" : String.format(RU, "%.1f", v));
         }
+        if (engine != null) {
+            boolean wc2 = car.consumption() > 0;
+            optional(engine, car.engineTemp() == 0 ? "" : String.valueOf(car.engineTemp()), "°C");
+            optional(fuel, wc2 ? String.format(RU, "%.1f", car.consumption()) : car.fuel() == 0 ? "" : String.valueOf(car.fuel()), wc2 ? "л/100" : "л");
+            optional(extra, car.range() > 0 ? String.format(RU, "%.0f", car.range()) : car.rpm() == 0 ? "" : String.valueOf(car.rpm()),
+                    car.range() > 0 ? "км запас" : "об/мин");
+            onGps();
+        }
         if (busText != null) set(busText, (car.connected() ? "" : "Служба магнитолы не отвечает\n\n")
                 + "Свет: " + (car.lights < 0 ? "нет данных" : car.lights == 1 ? "включён" : "выключен")
-                + "\n\nМагнитола: " + codes(car.mainData) + "\n\nCAN: " + codes(car.canData));
+                + "\n" + decoded() + "\n\nМагнитола: " + codes(car.mainData) + "\n\nCAN: " + codes(car.canData));
+    }
+
+    private void optional(TextView v, String value, String unit) {
+        ViewGroup box = (ViewGroup) v.getParent();
+        box.setVisibility(value.length() == 0 ? View.GONE : View.VISIBLE);
+        set(v, value);
+        set((TextView) box.getChildAt(2), unit);
+    }
+
+    /** Всё, что удалось расшифровать, словами. */
+    private String decoded() {
+        if (car.canId == 0) return "CAN-адаптер: не найден, температура, топливо и обороты недоступны";
+        StringBuilder b = new StringBuilder("CAN-адаптер: " + car.canId);
+        if (car.engineTemp() != 0) b.append("\nТемпература двигателя: ").append(car.engineTemp()).append(" °C");
+        if (car.fuel() > 0) b.append("\nТопливо: ").append(car.fuel()).append(" л");
+        if (car.rpm() > 0) b.append("\nОбороты: ").append(car.rpm());
+        if (car.canSpeed() > 0) b.append("\nСкорость: ").append(car.canSpeed()).append(" км/ч");
+        if (car.gear().length() > 0) b.append("\nПередача: ").append(car.gear());
+        if (car.canVolts() > 0) b.append(String.format(RU, "\nНапряжение по CAN: %.1f В", car.canVolts()));
+        if (car.mileage() > 0) b.append("\nПробег: ").append(car.mileage()).append(" км");
+        if (car.faults() > 0) b.append("\nОшибок в блоках: ").append(car.faults());
+        if (car.consumption() > 0) b.append(String.format(RU, "\nСредний расход: %.1f л/100 км", car.consumption()));
+        if (car.averageSpeed() > 0) b.append(String.format(RU, "\nСредняя скорость: %.1f км/ч", car.averageSpeed()));
+        if (car.distance() > 0) b.append(String.format(RU, "\nПройдено: %.1f км", car.distance()));
+        if (car.range() > 0) b.append(String.format(RU, "\nЗапас хода: %.0f км", car.range()));
+        return b.toString();
     }
 
     private View appsCard() {
         LinearLayout card = ui.col();
         card.setBackground(ui.panelBg());
-        card.setPadding(ui.px(30), ui.px(32), ui.px(30), ui.px(14));
-        TextView cap = ui.text("Приложения", 27, ui.dim, ui.regular());
-        cap.setPadding(ui.px(20), 0, 0, 0);
-        card.addView(cap, wide());
+        card.setPadding(ui.px(12), ui.px(6), ui.px(12), ui.px(6));
         favRow = ui.row();
         card.addView(favRow, Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
         return card;
     }
 
-    /** На месте радио: телефон. Долгое нажатие ставит сюда любое другое приложение. */
+    /** На месте радио: последние вызовы подключённого телефона, нажатие на строку сразу набирает номер. */
     private View phoneCard() {
-        LinearLayout card = ui.row();
-        card.setBackground(ui.button(ui.panel, ui.panelEdge, 22));
-        card.setPadding(ui.px(48), ui.px(32), ui.px(44), ui.px(32));
-        card.setContentDescription("Телефон");
-        card.setFocusable(true);
-        LinearLayout t = ui.col();
-        t.setGravity(Gravity.CENTER_VERTICAL);
-        phoneName = ui.text("", 42, ui.text, ui.medium());
-        t.addView(phoneName, wide());
-        t.addView(ui.gap(1, 10));
-        t.addView(ui.text("Открыть", 30, ui.dim, ui.regular()), wide());
-        card.addView(t, Ui.lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        slotIcon = new ImageView(this);
-        card.addView(slotIcon, Ui.lp(ui.px(200), ui.px(200), 0));
-        slotButton(card, "Карточка справа", Apps.PHONE);
-        showPhone();
+        LinearLayout card = ui.col();
+        card.setBackground(ui.panelBg());
+        card.setPadding(ui.px(14), ui.px(10), ui.px(14), ui.px(10));
+        LinearLayout head = ui.row();
+        head.setPadding(ui.px(26), 0, ui.px(6), 0);
+        head.setBackground(ui.button(0, 0, 18));
+        head.setContentDescription("Телефон");
+        head.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { openPhone(); }
+        });
+        phoneHead = ui.text("", 27, ui.dim, ui.regular());
+        head.addView(phoneHead, Ui.lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        card.addView(head, Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, ui.px(50), 0));
+
+        FrameLayout body = new FrameLayout(this);
+        callList = new android.widget.ListView(this);
+        callList.setDivider(null);
+        callList.setSelector(ui.button(0, 0, 18));
+        callList.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        callList.setVerticalFadingEdgeEnabled(true);
+        callList.setFadingEdgeLength(ui.px(26));
+        callList.setAdapter(new CallRows());
+        callList.setOnItemClickListener(new AdapterView.OnItemClickListener() {
+            @Override public void onItemClick(AdapterView<?> p, View v, int i, long id) { call(shownCalls.get(i)); }
+        });
+        body.addView(callList, match());
+        phoneNote = ui.text("", 34, ui.text, ui.regular());
+        phoneNote.setTag("phoneNote");
+        phoneNote.setSingleLine(false);
+        phoneNote.setLineSpacing(0, 1.2f);
+        phoneNote.setGravity(Gravity.CENTER_VERTICAL);
+        phoneNote.setPadding(ui.px(26), 0, ui.px(26), ui.px(20));
+        phoneNote.setBackground(ui.button(0, 0, 18));
+        phoneNote.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                if (!phone.connected()) openPhone();
+                else if (!phone.canReadAndroid()) requestPermissions(new String[]{Manifest.permission.READ_CALL_LOG}, 2);
+                else phone.refresh();
+            }
+        });
+        body.addView(phoneNote, match());
+        callKeys = ui.row();
+        answerBtn = callKey("Ответить", new Runnable() { @Override public void run() { phone.answer(); } });
+        callKey("Завершить", new Runnable() { @Override public void run() { phone.hang(); } }).setRotation(135);
+        FrameLayout.LayoutParams p = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ui.px(170), Gravity.BOTTOM);
+        body.addView(callKeys, p);
+        card.addView(body, Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+        shownCalls = null;
+        onPhone();
         return card;
     }
 
-    private void showPhone() {
-        if (phoneName == null) return;
-        Apps.App a = apps.slot(Apps.PHONE);
-        boolean own = a != null && apps.isAssigned(Apps.PHONE);
-        set(phoneName, own ? a.label : "Телефон");
-        slotIcon.setBackground(own ? null : ui.box(ui.pressed, 0, 18));
-        int p = ui.px(own ? 20 : 58);
-        slotIcon.setPadding(p, p, p, p);
-        if (own) {
-            slotIcon.setImageBitmap(a.icon);
-            slotIcon.setColorFilter(iconFilter());
-        } else {
-            slotIcon.setImageResource(R.drawable.ic_phone);
-            slotIcon.setColorFilter(ui.text);
+    private ImageView callKey(String label, final Runnable run) {
+        FrameLayout zone = new FrameLayout(this);
+        zone.setContentDescription(label);
+        zone.setBackground(ui.button(ui.pressed, 0, 18));
+        zone.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { run.run(); }
+        });
+        ImageView i = ui.icon(R.drawable.ic_phone, 64, ui.text);
+        zone.addView(i, new FrameLayout.LayoutParams(ui.px(64), ui.px(64), Gravity.CENTER));
+        LinearLayout.LayoutParams p = Ui.lp(0, ViewGroup.LayoutParams.MATCH_PARENT, 1);
+        p.leftMargin = p.rightMargin = ui.px(8);
+        callKeys.addView(zone, p);
+        return i;
+    }
+
+    private List<Phone.Call> shownCalls;
+
+    private final class CallRows extends BaseAdapter {
+        @Override public int getCount() { return shownCalls == null ? 0 : shownCalls.size(); }
+        @Override public Object getItem(int i) { return shownCalls.get(i); }
+        @Override public long getItemId(int i) { return i; }
+        @Override public View getView(int i, View old, ViewGroup parent) {
+            Phone.Call x = shownCalls.get(i);
+            LinearLayout r = ui.row();
+            r.setPadding(ui.px(22), 0, ui.px(26), 0);
+            r.setContentDescription("Позвонить: " + x.title());
+            ImageView kind = ui.icon(x.type == Phone.OUT ? R.drawable.ic_call_out : x.type == Phone.IN ? R.drawable.ic_call_in
+                    : R.drawable.ic_call_missed, 40, x.type == Phone.MISSED ? ui.text : ui.dim);
+            r.addView(kind);
+            r.addView(ui.gap(22, 1));
+            LinearLayout t = ui.col();
+            t.addView(ui.text(x.name.length() > 0 ? x.name : pretty(x.number), 37, ui.text, x.type == Phone.MISSED ? ui.medium() : ui.regular()));
+            if (x.at > 0) {
+                t.addView(ui.gap(1, 4));
+                t.addView(ui.text(when(x.at), 27, ui.dim, ui.regular()));
+            }
+            r.addView(t, Ui.lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            r.setLayoutParams(new AbsListView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ui.px(119)));
+            return r;
         }
+    }
+
+    private static String pretty(String number) {
+        String s = android.telephony.PhoneNumberUtils.formatNumber(number, "RU");
+        return s == null ? number : s;
+    }
+
+    /** Сегодня время, раньше дата. */
+    private static String when(long at) {
+        if (at == 0) return "";
+        SimpleDateFormat day = new SimpleDateFormat("yyyyMMdd", RU);
+        String d = day.format(new Date(at));
+        String time = new SimpleDateFormat("HH:mm", RU).format(new Date(at));
+        long now = System.currentTimeMillis();
+        if (d.equals(day.format(new Date(now)))) return time;
+        if (d.equals(day.format(new Date(now - 86400000L)))) return "вчера, " + time;
+        return new SimpleDateFormat("d MMMM", RU).format(new Date(at)) + ", " + time;
+    }
+
+    private void call(Phone.Call x) {
+        if (phone.dial(x.number)) toast("Набираю: " + x.title());
+        else toast("Телефон не готов к звонку, попробуйте ещё раз");
+    }
+
+    @Override public void onPhone() {
+        if (ui == null || phoneHead == null) return;
+        boolean on = phone.connected(), talk = phone.inCall();
+        boolean list = on && !talk && !phone.calls.isEmpty();
+        callList.setVisibility(list ? View.VISIBLE : View.GONE);
+        callKeys.setVisibility(on && talk ? View.VISIBLE : View.GONE);
+        phoneNote.setVisibility(list ? View.GONE : View.VISIBLE);
+        phoneNote.setClickable(!talk);
+        phoneNote.setGravity(talk ? Gravity.TOP : Gravity.CENTER_VERTICAL);
+        ((View) answerBtn.getParent()).setVisibility(phone.ringing() ? View.VISIBLE : View.GONE);
+        set(phoneHead, !on || phone.device.length() == 0 ? "Телефон" : "Телефон: " + phone.device);
+        if (!on) set(phoneNote, "Не подключён по Bluetooth");
+        else if (talk) {
+            int t = phone.talk();
+            set(phoneNote, phone.who() + "\n" + (phone.ringing() ? "Входящий вызов" : t < 0 ? "Набор номера"
+                    : String.format(RU, "Разговор %d:%02d", t / 60, t % 60)));
+        } else if (!list) set(phoneNote, phone.loading() ? "Загружаю журнал вызовов" : "Журнал вызовов пуст. Нажмите, чтобы обновить");
+        if (list && shownCalls != phone.calls) {
+            shownCalls = phone.calls;
+            ((BaseAdapter) callList.getAdapter()).notifyDataSetChanged();
+        }
+    }
+
+    private void openPhone() {
+        Apps.App a = apps.slot(Apps.PHONE);
+        if (a != null && apps.launch(a)) return;
+        Intent stock = new Intent(Intent.ACTION_MAIN).setComponent(new android.content.ComponentName("com.syu.bt", "com.syu.bt.BtAct"));
+        if (!apps.launch(stock)) pickSlot("Bluetooth-телефон", Apps.PHONE, true);
     }
 
     private void showFavourites() {
@@ -748,7 +879,7 @@ public class HomeActivity extends Activity implements Player.Listener, Gps.Liste
         for (int i = 0; i < n; i++) {
             final String key = Apps.FAV + i;
             final Apps.App a = apps.slot(key);
-            View tile = tile(a, 112, 25);
+            View tile = tile(a, 132, 28);
             tile.setBackground(ui.button(0, 0, 22));
             tile.setClickable(true);
             tile.setFocusable(true);
@@ -841,7 +972,7 @@ public class HomeActivity extends Activity implements Player.Listener, Gps.Liste
         if (ui == null) return;
         if (loading) { reload = true; return; }
         loading = true;
-        final int size = ui.px(124);
+        final int size = ui.px(140);
         new Thread(new Runnable() {
             @Override public void run() {
                 final List<Apps.App> list = apps.load(size);
@@ -851,7 +982,7 @@ public class HomeActivity extends Activity implements Player.Listener, Gps.Liste
                         apps.all = list;
                         apps.seedFavourites(FAV_COUNT);
                         showFavourites();
-                        showPhone();
+                        onPlayer();
                         showRoute();
                         placeNavigator();
                         if (reload) { reload = false; loadApps(); }
@@ -872,12 +1003,13 @@ public class HomeActivity extends Activity implements Player.Listener, Gps.Liste
     @Override public void onPlayer() {
         if (ui == null) return;
         String t = player.title();
-        if (!player.allowed()) {
-            set(title, "Музыка");
-            set(artist, "Нажмите, чтобы показать трек");
-        } else if (t == null) {
-            set(title, "Музыка");
-            set(artist, player.pkg() == null ? "Ничего не играет" : "");
+        if (playerPkg() == null) {
+            set(title, "Плеер не выбран");
+            set(artist, "Нажмите, чтобы выбрать");
+        } else if (t == null || !player.allowed()) {
+            Apps.App a = apps.slot(Apps.MUSIC);
+            set(title, a == null ? "Музыка" : a.label);
+            set(artist, player.allowed() ? "" : "Нажмите, чтобы показать трек");
         } else {
             set(title, t);
             set(artist, player.artist() == null ? "" : player.artist());
@@ -887,7 +1019,6 @@ public class HomeActivity extends Activity implements Player.Listener, Gps.Liste
         int has = b == null ? View.GONE : View.VISIBLE;
         art.setVisibility(has);
         artShade.setVisibility(has);
-        artIcon.setVisibility(b == null ? View.VISIBLE : View.GONE);
         if (b != null && b != shownArt) {
             art.setImageBitmap(b);
             art.setColorFilter(artFilter());
@@ -897,7 +1028,7 @@ public class HomeActivity extends Activity implements Player.Listener, Gps.Liste
 
     @Override public void onGps() {
         if (speed == null) return;
-        set(speed, gps.hasFix() ? String.valueOf(Math.round(gps.speed)) : "–");
+        set(speed, gps.hasFix() ? String.valueOf(Math.round(gps.speed)) : car.canSpeed() > 0 ? String.valueOf(car.canSpeed()) : "–");
         boolean any = gps.hasFix() || gps.km() > 0;
         set(trip, any ? String.format(RU, gps.km() < 100 ? "%.1f" : "%.0f", gps.km()) : "–");
         set(tripTime, any ? gps.minutes() / 60 + String.format(RU, ":%02d", gps.minutes() % 60) : "–");
@@ -907,14 +1038,17 @@ public class HomeActivity extends Activity implements Player.Listener, Gps.Liste
         if (!s.contentEquals(v.getText())) v.setText(s);
     }
 
+    /** Пакет плеера, к которому привязана карточка. */
+    private String playerPkg() {
+        android.content.ComponentName cn = android.content.ComponentName.unflattenFromString(prefs.getString(Apps.MUSIC, ""));
+        return cn == null ? null : cn.getPackageName();
+    }
+
     private void openPlayer() {
-        if (!player.allowed()) { openMediaAccess(); return; }
-        String pkg = player.pkg();
-        Intent i = pkg == null ? null : getPackageManager().getLaunchIntentForPackage(pkg);
-        if (i != null) { apps.launch(i); return; }
         Apps.App a = apps.slot(Apps.MUSIC);
-        if (a != null) apps.launch(a);
-        else pickSlot("Музыка", Apps.MUSIC, true);
+        if (a == null) pickSlot("Плеер", Apps.MUSIC, false);
+        else if (!player.allowed()) openMediaAccess();
+        else if (!apps.launch(a)) toast("Не удалось открыть «" + a.label + "»");
     }
 
     private void openMediaAccess() {
@@ -951,8 +1085,8 @@ public class HomeActivity extends Activity implements Player.Listener, Gps.Liste
         page.setPadding(ui.px(56), ui.px(24), ui.px(56), 0);
         LinearLayout head = ui.row();
         head.addView(ui.text(heading, 46, ui.text, ui.medium()), Ui.lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        ImageView x = ui.icon(R.drawable.ic_close, 112, ui.text);
-        x.setPadding(ui.px(28), ui.px(28), ui.px(28), ui.px(28));
+        ImageView x = ui.icon(R.drawable.ic_close, 150, ui.text);
+        x.setPadding(ui.px(43), ui.px(43), ui.px(43), ui.px(43));
         x.setContentDescription("Закрыть");
         x.setBackground(ui.button(0, 0, 22));
         x.setFocusable(true);
@@ -976,9 +1110,7 @@ public class HomeActivity extends Activity implements Player.Listener, Gps.Liste
         final List<Apps.App> list = apps.all;
         GridView g = new GridView(this);
         g.setNumColumns(narrow ? 4 : 7);
-        g.setVerticalSpacing(ui.px(12));
-        g.setHorizontalSpacing(ui.px(12));
-        g.setSelector(ui.button(0, 0, 22));
+                g.setSelector(ui.button(0, 0, 22));
         g.setClipToPadding(false);
         g.setPadding(0, 0, 0, ui.px(40));
         g.setOverScrollMode(View.OVER_SCROLL_NEVER);
@@ -988,7 +1120,7 @@ public class HomeActivity extends Activity implements Player.Listener, Gps.Liste
             @Override public long getItemId(int i) { return i; }
             @Override public View getView(int i, View old, ViewGroup parent) {
                 View t = tile(list.get(i), 124, 28);
-                t.setLayoutParams(new AbsListView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ui.px(232)));
+                t.setLayoutParams(new AbsListView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ui.px(250)));
                 return t;
             }
         });
@@ -1039,13 +1171,17 @@ public class HomeActivity extends Activity implements Player.Listener, Gps.Liste
         r.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { run.run(); }
         });
-        LinearLayout.LayoutParams p = Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, ui.px(108), 0);
-        p.bottomMargin = ui.px(14);
+        LinearLayout.LayoutParams p = Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, ui.px(136), 0);
+        p.bottomMargin = ui.px(12);
         list.addView(r, p);
     }
 
     private void showSettings() {
         LinearLayout l = sheet("Настройки");
+        Apps.App music = apps.slot(Apps.MUSIC);
+        rowItem(l, "Плеер на главном экране", music == null ? "Не выбран" : music.label, new Runnable() {
+            @Override public void run() { pickSlot("Плеер", Apps.MUSIC, false); }
+        });
         final boolean grey = prefs.getBoolean("greyIcons", true);
         rowItem(l, "Значки и обложки", grey ? "Без ярких цветов" : "Цветные", new Runnable() {
             @Override public void run() {

@@ -6,8 +6,14 @@
 #   build/VestaHome.apk        для Teyes: системная подпись, живая карта Навигатора. platform.pk8 и platform.x509.pem
 #                              это публичный тестовый ключ AOSP, которым подписана и прошивка FYT/Teyes.
 #   build/VestaHome-plain.apk  обычное приложение без живой карты, обновляет версии 1.x.
+#
+# Пароль своего ключа передаётся в переменной STORE_PASS. Если vesta.keystore ещё нет, он создаётся с этим паролем.
 set -e
 cd "$(dirname "$0")"
+: "${STORE_PASS:?Задайте STORE_PASS, пароль для vesta.keystore}"; export STORE_PASS
+for f in platform.pk8 platform.x509.pem; do
+  [ -f $f ] || curl -fsSL -o $f https://raw.githubusercontent.com/aosp-mirror/platform_build/android10-release/target/product/security/$f
+done
 FRAMEWORK=${FRAMEWORK:-/tmp/dl/android-all-10-robolectric-5803371.jar}
 rm -rf build; mkdir -p build/gen build/cls build/sys
 aapt package -f -m -J build/gen -M AndroidManifest.xml -S res -A assets -I $FRAMEWORK -F build/plain.apk

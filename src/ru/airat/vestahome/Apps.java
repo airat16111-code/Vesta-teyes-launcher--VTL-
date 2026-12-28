@@ -34,12 +34,11 @@ final class Apps {
         String id() { return cn.flattenToString(); }
     }
 
-    static final String NAV = "slot_nav", PHONE = "slot_phone", VOICE = "slot_voice", MUSIC = "slot_music", FAV = "fav_";
+    static final String NAV = "slot_nav", PHONE = "slot_bt", MUSIC = "slot_music", FAV = "fav_";
 
     private static final String[] NAV_HINTS = {"ru.yandex.yandexnavi", "ru.yandex.yandexmaps", "ru.dublgis.dgismobile",
             "com.google.android.apps.maps", "com.waze"};
     private static final String[] PHONE_HINTS = {"com.syu.bt", "com.android.dialer", "com.google.android.dialer"};
-    private static final String[] VOICE_HINTS = {"ru.yandex.searchplugin", "com.yandex.aliceapp", "com.google.android.apps.googleassistant"};
     private static final String[] FAV_HINTS = {"ru.yandex.yandexnavi", "ru.yandex.yandexmaps", "ru.yandex.music", "com.vkontakte.music",
             "com.zvooq.openplay", "com.spotify.music", "com.google.android.youtube", "com.vk.vkvideo", "ru.rutube.app",
             "com.syu.carlink", "com.syu.music", "com.android.chrome", "com.yandex.browser", "com.android.vending", "com.android.settings"};
@@ -134,7 +133,6 @@ final class Apps {
         if (a != null) return a;
         if (key.equals(NAV)) return byPkg(NAV_HINTS);
         if (key.equals(PHONE)) return byPkg(PHONE_HINTS);
-        if (key.equals(VOICE)) return byPkg(VOICE_HINTS);
         return null;
     }
 

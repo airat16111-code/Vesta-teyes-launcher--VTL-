@@ -2,7 +2,9 @@ package ru.airat.vestahome;
 
 import android.content.ComponentName;
 import android.content.Context;
+import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
 import android.graphics.Bitmap;
 import android.media.AudioManager;
 import android.media.MediaMetadata;
@@ -14,7 +16,7 @@ import android.view.KeyEvent;
 
 import java.util.List;
 
-/** Что играет сейчас и кнопки управления. Работает с любым плеером, который публикует MediaSession. */
+/** Что играет в выбранном плеере и кнопки управления. Остальные плееры не показываются. */
 final class Player implements MediaSessionManager.OnActiveSessionsChangedListener {
     interface Listener { void onPlayer(); }
 
@@ -23,6 +25,7 @@ final class Player implements MediaSessionManager.OnActiveSessionsChangedListene
     private final ComponentName access;
     private final boolean system;       // системной сборке разрешение не нужно
     private MediaController now;
+    private String bound;               // пакет выбранного плеера
     private boolean started;
 
     Player(Context c, Listener l) {
@@ -45,6 +48,18 @@ final class Player implements MediaSessionManager.OnActiveSessionsChangedListene
     boolean notifications() {
         String s = Settings.Secure.getString(c.getContentResolver(), "enabled_notification_listeners");
         return s != null && s.contains(access.flattenToString());
+    }
+
+    /** Привязать к одному приложению, null: плеер ещё не выбран. */
+    void bind(String pkg) {
+        if (pkg == null ? bound == null : pkg.equals(bound)) return;
+        bound = pkg;
+        choose();
+    }
+
+    /** Музыку с телефона по Bluetooth открывает com.syu.bt, а сеанс у неё системный. */
+    private boolean mine(String pkg) {
+        return pkg.equals(bound) || "com.syu.bt".equals(bound) && pkg.equals("com.android.bluetooth");
     }
 
     void start() {
@@ -75,12 +90,13 @@ final class Player implements MediaSessionManager.OnActiveSessionsChangedListene
         choose();
     }
 
-    /** Берём играющий сеанс; если все на паузе, самый недавний. */
+    /** У приложения бывает несколько сеансов: берём играющий, иначе самый недавний. */
     private void choose() {
         MediaController best = null;
         if (started) {
             try {
                 for (MediaController m : manager().getActiveSessions(key())) {
+                    if (bound == null || !mine(m.getPackageName())) continue;
                     if (best == null) best = m;
                     if (isPlaying(m)) { best = m; break; }
                 }
@@ -105,7 +121,6 @@ final class Player implements MediaSessionManager.OnActiveSessionsChangedListene
     }
 
     boolean playing() { return now != null && isPlaying(now); }
-    String pkg() { return now == null ? null : now.getPackageName(); }
 
     private MediaMetadata meta() { return now == null ? null : now.getMetadata(); }
 
@@ -145,10 +160,19 @@ final class Player implements MediaSessionManager.OnActiveSessionsChangedListene
         if (now == null) key(KeyEvent.KEYCODE_MEDIA_PREVIOUS); else now.getTransportControls().skipToPrevious();
     }
 
-    /** Без доступа к плееру хотя бы шлём обычную медиакнопку. */
+    /** Плеер ещё не запущен или трек не виден: шлём медиакнопку прямо выбранному приложению. */
     private void key(int code) {
-        AudioManager a = (AudioManager) c.getSystemService(Context.AUDIO_SERVICE);
-        a.dispatchMediaKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, code));
-        a.dispatchMediaKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, code));
+        if (bound == null) return;
+        Intent i = new Intent(Intent.ACTION_MEDIA_BUTTON).setPackage(bound);
+        List<ResolveInfo> to = c.getPackageManager().queryBroadcastReceivers(i, 0);
+        if (to.isEmpty()) {
+            AudioManager a = (AudioManager) c.getSystemService(Context.AUDIO_SERVICE);
+            a.dispatchMediaKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, code));
+            a.dispatchMediaKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, code));
+            return;
+        }
+        i.setComponent(new ComponentName(bound, to.get(0).activityInfo.name));
+        for (int action : new int[]{KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP})
+            c.sendBroadcast(new Intent(i).putExtra(Intent.EXTRA_KEY_EVENT, new KeyEvent(action, code)));
     }
 }
