@@ -29,12 +29,13 @@ import java.util.Map;
 final class Apps {
     static final class App {
         String label;
+        String small;       // подпись под значком, если полное имя не помещается
         ComponentName cn;
         Bitmap icon;
         String id() { return cn.flattenToString(); }
     }
 
-    static final String NAV = "slot_nav", PHONE = "slot_bt", MUSIC = "slot_music", FAV = "fav_";
+    static final String NAV = "slot_nav", PHONE = "slot_bt", MUSIC = "slot_music", TEYES = "slot_teyes", FAV = "fav_";
 
     private static final String[] NAV_HINTS = {"ru.yandex.yandexnavi", "ru.yandex.yandexmaps", "ru.dublgis.dgismobile",
             "com.google.android.apps.maps", "com.waze"};
@@ -64,8 +65,14 @@ final class Apps {
             App a = new App();
             a.cn = new ComponentName(r.activityInfo.packageName, r.activityInfo.name);
             a.label = String.valueOf(r.loadLabel(pm)).trim();
+            boolean link = carLink(a);
+            if (link) {
+                a.label = "Android Auto / CarPlay";
+                a.small = "Auto / CarPlay";
+            }
             App o = old.get(a.id());
-            a.icon = o != null && o.icon.getWidth() == iconPx ? o.icon : render(icon(pm, r), iconPx);
+            a.icon = o != null && o.icon.getWidth() == iconPx ? o.icon
+                    : render(link ? c.getDrawable(R.drawable.ic_carlink) : icon(pm, r), iconPx);
             out.add(a);
         }
         final Collator col = Collator.getInstance(new Locale("ru"));
@@ -73,6 +80,12 @@ final class Apps {
             @Override public int compare(App a, App b) { return col.compare(a.label, b.label); }
         });
         return out;
+    }
+
+    /** Штатная программа связи с телефоном: в разных прошивках разный пакет, но всегда «Car Link» в названии. */
+    private static boolean carLink(App a) {
+        return a.cn.getPackageName().equals("com.syu.carlink")
+                || a.label.toLowerCase(Locale.ROOT).replace(" ", "").startsWith("carlink");
     }
 
     /** У магнитолы плотность экрана 160, обычный запрос вернул бы мелкие размытые значки. */
@@ -130,10 +143,19 @@ final class Apps {
     /** Приложение на кнопке: выбранное вручную или подходящее из установленных. */
     App slot(String key) {
         App a = byId(p.getString(key, ""));
-        if (a != null) return a;
+        if (a != null && !(key.equals(PHONE) && btPlayer(a))) return a;
         if (key.equals(NAV)) return byPkg(NAV_HINTS);
-        if (key.equals(PHONE)) return byPkg(PHONE_HINTS);
+        if (key.equals(PHONE)) {
+            for (String h : PHONE_HINTS) for (App x : all) if (x.cn.getPackageName().equals(h) && !btPlayer(x)) return x;
+            return null;
+        }
+        if (key.equals(TEYES)) return byPkg(new String[]{"com.syu.settings"});
         return null;
+    }
+
+    /** В штатном Bluetooth два значка из одного пакета: звонилка BtAct и проигрыватель ActBtAvStart. */
+    private static boolean btPlayer(App a) {
+        return a.cn.getPackageName().equals("com.syu.bt") && a.cn.getShortClassName().contains("BtAv");
     }
 
     boolean isAssigned(String key) {

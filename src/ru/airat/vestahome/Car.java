@@ -76,7 +76,7 @@ final class Car implements Link.Sink {
         canId = id;
         canInts.clear();
         int box = id & 0xFFFF;
-        can.codes = box == BOX_51 ? new int[]{CAN_ID, 6, 7, 8, 11, 12, 21, 22, 45}
+        can.codes = box == BOX_51 ? new int[]{CAN_ID, 6, 7, 8, 11, 12, 22, 45}
                 : box == WC2 ? new int[]{CAN_ID, 101, 102, 103, 107} : new int[]{CAN_ID};
         for (int code : can.codes) if (code != CAN_ID) can.watch(code, true);
     }
@@ -97,15 +97,14 @@ final class Car implements Link.Sink {
     }
 
     int rpm() { return can(BOX_51, 12); }
-    int canSpeed() { return can(BOX_51, 11) / 100; }
+    /** Скорость с CAN, км/ч: на стоянке 0, -1 если адаптер её не присылает. */
+    int canSpeed() {
+        Integer v = can.module != null && (canId & 0xFFFF) == BOX_51 ? canInts.get(11) : null;
+        return v == null || v < 0 || v >= 0xFFFF ? -1 : Math.round(v / 100f);
+    }
     int mileage() { return can(BOX_51, 8); }
     int faults() { return can(BOX_51, 22); }
     float canVolts() { return can(BOX_51, 7) / 100f; }
-
-    String gear() {
-        int v = can(BOX_51, 21);
-        return v < 1 || v > 5 ? "" : "PNDRM".substring(v - 1, v);
-    }
 
     /** Средний расход, л/100 км. */
     float consumption() { return can(WC2, 101) / 10f; }

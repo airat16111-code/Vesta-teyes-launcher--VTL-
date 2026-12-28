@@ -22,7 +22,7 @@ dalvik-exchange --dex --min-sdk-version=26 --output=build/classes.dex build/cls
 
 # Имя com.android.launcher* обязательно: только таким пакетам прошивка открывает окно Навигатора.
 PERMS=""
-for p in MEDIA_CONTENT_CONTROL FORCE_STOP_PACKAGES MANAGE_ACTIVITY_STACKS MANAGE_ROLE_HOLDERS SET_PREFERRED_APPLICATIONS; do
+for p in SYSTEM_ALERT_WINDOW MEDIA_CONTENT_CONTROL FORCE_STOP_PACKAGES MANAGE_ACTIVITY_STACKS MANAGE_ROLE_HOLDERS SET_PREFERRED_APPLICATIONS; do
   PERMS="$PERMS<uses-permission android:name=\"android.permission.$p\"/>"
 done
 sed -e 's| package="ru.airat.vestahome"| package="com.android.launcher.vesta" android:sharedUserId="android.uid.system"|' \

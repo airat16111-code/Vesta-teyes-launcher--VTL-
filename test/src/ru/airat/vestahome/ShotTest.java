@@ -22,6 +22,7 @@ import org.junit.runner.RunWith;
 import org.robolectric.*;
 import org.robolectric.android.controller.ActivityController;
 import org.robolectric.annotation.*;
+import org.robolectric.shadow.api.Shadow;
 import org.robolectric.shadows.*;
 
 @RunWith(RobolectricTestRunner.class)
@@ -62,7 +63,7 @@ public class ShotTest {
     void installAll() {
         Object[][] a = {{"ru.yandex.yandexnavi","Навигатор",0xFFFFCC00,"Н"},{"ru.yandex.music","Яндекс Музыка",0xFFFFFFFF,"М"},{"com.google.android.youtube","YouTube",0xFFFF0000,"Y"},
             {"com.syu.carlink","CarLink",0xFF1070FF,"C"},{"com.android.chrome","Chrome",0xFFFFFFFF,"G"},{"com.android.settings","Настройки",0xFF607080,"S"},{"com.syu.bt","Bluetooth",0xFF2060F0,"B"},
-            {"com.syu.music","Музыка",0xFF9030E0,"M"},{"com.a.files","Файлы",0xFFFFA000,"Ф"},{"com.a.eq","Эквалайзер",0xFF00A0A0,"Э"},{"com.a.radio","Радио",0xFF20B060,"Р"},{"com.a.tele","Telegram",0xFF30A0E0,"T"},{"com.a.video","Видео",0xFF404040,"В"},{"com.a.weather","Погода",0xFF3080D0,"П"},{"com.a.cam","Камера кругового обзора",0xFF303030,"К"}};
+            {"com.syu.settings","Настройки магнитолы",0xFF405060,"T"},{"com.syu.music","Музыка",0xFF9030E0,"M"},{"com.a.files","Файлы",0xFFFFA000,"Ф"},{"com.a.eq","Эквалайзер",0xFF00A0A0,"Э"},{"com.a.radio","Радио",0xFF20B060,"Р"},{"com.a.tele","Telegram",0xFF30A0E0,"T"},{"com.a.video","Видео",0xFF404040,"В"},{"com.a.weather","Погода",0xFF3080D0,"П"},{"com.a.cam","Камера кругового обзора",0xFF303030,"К"}};
         for (Object[] x : a) install((String) x[0], (String) x[1], (Integer) x[2], (String) x[3]);
     }
 
@@ -153,7 +154,8 @@ public class ShotTest {
         app.getSharedPreferences("home", 0).edit().putString("night", "off").commit();
         shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(2)); settle();
         tap("Карточка навигатора"); assertEquals("ru.yandex.yandexnavi", launched());
-        tap("Настройки"); shot("4-settings-plain");
+        assertNull(byText(act.getWindow().getDecorView(), "CarLink")); tap("Android Auto / CarPlay"); assertEquals("com.syu.carlink", launched());
+        tap("Настройки"); shot("4-settings-plain"); tap("Настройки Teyes"); assertEquals("com.syu.settings", launched());
         tap("Главный экран по умолчанию"); assertEquals(Settings.ACTION_HOME_SETTINGS, launched());
     }
 
@@ -191,7 +193,7 @@ public class ShotTest {
 
     /** Прошивка Teyes: свойства, окно навигатора и смена главного экрана. */
     static class FakeSys extends Sys {
-        final java.util.Map<String, String> props = new java.util.HashMap<>(); final java.util.List<String> log = new java.util.ArrayList<>(); boolean vis, broken; ComponentName home;
+        final java.util.Map<String, String> props = new java.util.HashMap<>(); final java.util.List<String> log = new java.util.ArrayList<>(); boolean vis, broken; ComponentName home, top; @Override ComponentName top(Context c) { return top; }
         @Override boolean system() { return true; }
         @Override String prop(String k) { return props.getOrDefault(k, ""); }
         @Override void prop(String k, String v) { props.put(k, v); }
@@ -233,15 +235,16 @@ public class ShotTest {
         tap("Приложения"); poke(1000, 60, 0); q("Закрыть"); GridView g = (GridView) find(act.getWindow().getDecorView(), GridView.class); assertNotNull(g);
     }
 
-    boolean shown(String s) { return q(s).isShown(); }
+    boolean shown(String s) { q(s); return seen(act.getWindow().getDecorView(), s); }
+    static boolean seen(View v, String s) { if (v.isShown() && (v instanceof TextView && s.contentEquals(((TextView) v).getText()) || s.contentEquals(String.valueOf(v.getContentDescription())))) return true; if (v instanceof ViewGroup) for (int i = 0; i < ((ViewGroup) v).getChildCount(); i++) if (seen(((ViewGroup) v).getChildAt(i), s)) return true; return false; }
     /** Параметры двух известных адаптеров. */
     @Test public void can() throws Exception {
-        installAll(); music(); FakeMs m = bus(); can.now.put(1000, 2621491); open();
-        assertFalse(shown("Температура двигателя")); assertEquals("слушаем только нужное", 9, can.cb.size());
-        can.push(45, 92); can.push(6, 34); can.push(12, 2150); can.push(11, 8420); can.push(7, 1405); can.push(8, 23817); can.push(21, 3); settle();
+        installAll(); music(); app.getSharedPreferences("home", 0).edit().putFloat("tripMeters", 112400).putLong("tripMoving", 96 * 60000L).putLong("tripAt", System.currentTimeMillis()).commit(); FakeMs m = bus(); can.now.put(1000, 2621491); open();
+        assertFalse(shown("Температура двигателя")); String sp = "–"; assertEquals(sp, ((TextView) ((ViewGroup) q("Скорость")).getChildAt(0)).getText().toString()); fix(50); can.push(11, 0); settle(); assertEquals("на стоянке ноль, спутники не важны", "0", ((TextView) ((ViewGroup) q("Скорость")).getChildAt(0)).getText().toString()); assertEquals("слушаем только нужное", 8, can.cb.size());
+        can.push(45, 92); can.push(6, 34); can.push(12, 2150); can.push(11, 8420); can.push(7, 1405); can.push(8, 23817); settle();
         assertEquals("92", ((TextView) ((ViewGroup) q("Температура двигателя")).getChildAt(0)).getText().toString()); assertTrue(shown("Топливо")); q("об/мин");
         assertEquals("84", ((TextView) ((ViewGroup) q("Скорость")).getChildAt(0)).getText().toString()); phone(); shot("17-can");
-        tap("Напряжение"); assertTrue(can.cb.size() > 200); shot("12-bus"); tap("Закрыть"); assertEquals(9, can.cb.size()); assertTrue(m.cb.containsKey(4));
+        tap("Напряжение"); assertTrue(can.cb.size() > 200); shot("12-bus"); tap("Закрыть"); assertEquals(8, can.cb.size()); assertTrue(m.cb.containsKey(4));
         can.push(45, 65536 - 12); settle(); assertEquals("-12", ((TextView) ((ViewGroup) q("Температура двигателя")).getChildAt(0)).getText().toString());
         can.push(6, 200); settle(); assertFalse("такого бака нет", shown("Топливо"));
         can.push(1000, 2818400); can.push(101, 78); can.push(107, 4120); can.push(103, 0xFFFFFF); settle(); assertFalse(shown("Температура двигателя")); q("7,8"); q("л/100"); q("412"); q("км запас");
@@ -266,14 +269,14 @@ public class ShotTest {
         ListView l = (ListView) find(act.getWindow().getDecorView(), ListView.class);
         assertEquals(5, l.getAdapter().getCount()); assertEquals("Позвонить: +79170000004", line(0)); assertEquals("Позвонить: Александр Константинопольский", line(1)); assertEquals("Позвонить: Мама", line(2));
         bt.cmds.clear(); l.performItemClick(l.getChildAt(2), 2, 2); settle(); assertEquals(java.util.Arrays.asList("7 89170000001"), bt.cmds);
-        bt.push(9, 3); bt.push(8, null, "1", "89170000001"); settle(); q("Мама\nНабор номера"); shot("14-dial");
-        assertFalse(q("Ответить").isShown()); bt.push(9, 5); wait(1100); assertTrue(((TextView) act.getWindow().getDecorView().findViewWithTag("phoneNote")).getText().toString().startsWith("Мама\nРазговор 0:0"));
+        bt.push(9, 3); bt.push(8, null, "1", "89170000001"); settle(); wait(400); assertTrue(shown("Мама")); assertTrue(shown("Набор номера")); assertFalse("журнал убран", l.isShown()); shot("14-dial");
+        assertFalse(q("Ответить").isShown()); bt.push(9, 5); wait(1100); assertTrue(((TextView) act.getWindow().getDecorView().findViewWithTag("callState")).getText().toString().startsWith("Разговор 0:0"));
         tap("Завершить"); assertEquals("10", bt.cmds.get(1)); bt.push(9, 2); wait(100); assertEquals("Позвонить: Мама", line(0)); assertEquals(6, l.getAdapter().getCount());
-        bt.push(9, 4); bt.push(8, null, "1", "+79170000003"); settle(); q("Шиномонтаж\nВходящий вызов"); assertTrue(q("Ответить").isShown()); shot("15-ring"); tap("Ответить"); assertEquals("9", bt.cmds.get(2));
+        bt.push(9, 4); bt.push(8, null, "1", "+79170000003"); settle(); wait(400); assertTrue(shown("Шиномонтаж")); assertTrue(shown("Входящий вызов")); assertTrue(q("Ответить").isShown()); shot("15-ring"); tap("Ответить"); assertEquals("9", bt.cmds.get(2));
         bt.push(9, 2); wait(100); assertEquals("Позвонить: Шиномонтаж", line(0));
         // Прошивка без отдельных списков: журнал остаётся прежним, один раз спрашиваем книгу.
         bt.cmds.clear(); wait(5100); wait(12100); wait(12100); wait(12100); wait(20100); assertEquals(java.util.Arrays.asList("35", "36", "37", "26"), bt.cmds); assertEquals(7, l.getAdapter().getCount());
-        bt.push(9, 0); settle(); q("Не подключён по Bluetooth"); assertFalse(l.isShown());
+        bt.push(9, 0); settle(); wait(400); q("Не подключён по Bluetooth"); assertFalse(l.isShown());
         bt.push(7, null, "Другой"); bt.push(9, 2); settle(); assertFalse("чужой журнал не показываем", l.isShown());
         ctl.pause(); ctl.stop(); ctl.destroy(); assertTrue(bt.cb.isEmpty());
         assertEquals("84950000000", Phone.clean("8 (495) 000-00-00")); assertEquals("+4915112345678", Phone.clean("+49 151 12345678")); assertEquals("112", Phone.clean("112"));
@@ -359,6 +362,97 @@ public class ShotTest {
         installAll(); open();
         ((ViewGroup) ((ViewGroup) act.findViewById(android.R.id.content)).getChildAt(0)).getChildAt(1).setPadding(0, 64, 0, 0);
         settle(); shot("8-bar");
+    }
+
+    String stock() { java.util.List<Intent> b = shadowOf(app).getBroadcastIntents(); String r = null; for (Intent i : b) if ("com.android.ecar.send".equals(i.getAction())) { assertEquals("com.syu.ms", i.getPackage()); r = i.getStringExtra("ecarSendKey"); } return r; }
+    int stockCount() { int n = 0; for (Intent i : shadowOf(app).getBroadcastIntents()) if ("com.android.ecar.send".equals(i.getAction())) n++; return n; }
+
+    /** Штатная панель звонка убрана только на главном экране, возвращается при уходе с него и если кнопка не сработала. */
+    @Test public void stockCall() throws Exception {
+        installAll(); bus(); open(); assertNull("без телефона ничего не просим", stock()); phone(); assertEquals("BluetoothMakeCall", stock());
+        ctl.pause(); assertEquals("HideCallUI", stock()); ctl.resume(); assertEquals("BluetoothMakeCall", stock());
+        tap("Приложения"); bt.push(9, 4); bt.push(8, null, "1", "+79170000003"); wait(400); assertTrue("звонок закрывает список", shown("Ответить")); assertNull(byText(act.getWindow().getDecorView(), "Закрыть"));
+        tap("Ответить"); bt.push(9, 5); wait(4500); assertEquals("BluetoothMakeCall", stock()); for (Intent s; (s = shadowOf(app).getNextStartedService()) != null; ) assertNotEquals("com.syu.bt.pip", s.getAction());
+        int n = stockCount(); bt.push(9, 2); wait(1600); assertTrue("просьба повторена после разговора", stockCount() >= n + 2);
+        bt.push(9, 4); bt.push(8, null, "1", "+79170000003"); wait(400); tap("Завершить"); wait(4500); assertEquals("HideCallUI", stock());
+        Intent i = null, x; while ((x = shadowOf(app).getNextStartedService()) != null) if ("com.syu.bt.pip".equals(x.getAction())) i = x; assertNotNull("открыта штатная панель", i); assertEquals("com.syu.bt", i.getPackage());
+        bt.push(9, 2); wait(500); assertEquals("BluetoothMakeCall", stock());
+        tap("Настройки"); tap("Управление звонком"); assertEquals("HideCallUI", stock()); act.onBackPressed();
+        int h = q("Предыдущий трек").getBottom(); int[] a = new int[2], b = new int[2]; q("Телефон").getLocationOnScreen(a); bt.push(9, 4); wait(500); q("Телефон").getLocationOnScreen(b); assertEquals("столбец поднялся", a[1] - 200, b[1]); shot("18-lift");
+        bt.push(9, 2); wait(500); q("Телефон").getLocationOnScreen(b); assertEquals(a[1], b[1]);
+    }
+
+    java.util.List<View> windows() { return ((ShadowWindowManagerImpl) Shadow.extract(app.getSystemService(Context.WINDOW_SERVICE))).getViews(); }
+    /** Все наши окна поверх карты, как их видно на магнитоле; карта нарисована условно. */
+    void shotAll(String n, View card) throws Exception {
+        View v = act.getWindow().getDecorView(); Bitmap b = Bitmap.createBitmap(v.getWidth(), v.getHeight(), Bitmap.Config.ARGB_8888); Canvas g = new Canvas(b); v.draw(g);
+        int[] at = new int[2]; card.getLocationOnScreen(at); g.save(); g.translate(at[0], at[1]); g.clipRect(0, 0, card.getWidth(), card.getHeight()); Paint p = new Paint(1);
+        g.drawColor(0xFFF2EFE9); p.setColor(0xFFCFE6C2); g.drawRect(900, 60, 1300, 420, p); p.setColor(0xFFB5D6EE); g.drawRect(0, 560, 420, 800, p); p.setStyle(Paint.Style.STROKE); p.setColor(0xFFFFFFFF); p.setStrokeWidth(34);
+        for (int i = 0; i < 5; i++) { g.drawLine(-50, 130 + i * 170, 1400, 60 + i * 190, p); g.drawLine(160 + i * 260, -20, 100 + i * 280, 900, p); } p.setColor(0xFF2FA84F); p.setStrokeWidth(22); g.drawLine(700, 900, 660, 440, p); g.drawLine(660, 440, 1400, 440, p); g.restore();
+        for (View w : windows()) if (w != v) { WindowManager.LayoutParams q = (WindowManager.LayoutParams) w.getLayoutParams(); w.measure(View.MeasureSpec.makeMeasureSpec(q.width, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(q.height, View.MeasureSpec.EXACTLY)); w.layout(0, 0, q.width, q.height); g.save(); g.translate(q.x, q.y); w.draw(g); g.restore(); }
+        try (FileOutputStream o = new FileOutputStream(OUT + "/" + n + ".png")) { b.compress(Bitmap.CompressFormat.PNG, 100, o); }
+    }
+    View mask(String title) { for (View w : windows()) if (w.getLayoutParams() instanceof WindowManager.LayoutParams && title.contentEquals(((WindowManager.LayoutParams) w.getLayoutParams()).getTitle())) return w; return null; }
+
+    /** Загрузка карты, затем лёгкое затемнение, которое пропускает нажатия и исчезает вместе с картой. */
+    @Test public void dim() throws Exception {
+        FakeSys f = new FakeSys(); Sys.get = f; installAll(); music(); bus(); shadowOf(app).grantPermissions(Manifest.permission.ACCESS_FINE_LOCATION); open(); wait(600); phone(); 
+        View card = q("Карточка навигатора"); wait(100);
+        View m = mask("VestaMask"); assertNotNull(m); wait(700); assertEquals(0x40000000, ((ColorDrawable) m.getBackground()).getColor());
+        WindowManager.LayoutParams p = (WindowManager.LayoutParams) m.getLayoutParams(); int[] at = new int[2]; card.getLocationOnScreen(at);
+        assertTrue((p.flags & WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE) != 0 && (p.flags & WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE) != 0);
+        assertEquals(at[0], p.x); assertEquals(at[1], p.y); assertEquals(card.getWidth(), p.width); assertEquals(card.getHeight(), p.height); shotAll("19-dim", card);
+        tap("Приложения"); assertNull(mask("VestaMask")); act.onBackPressed(); wait(600); assertNotNull(mask("VestaMask")); shotAll("20-loading", card); assertEquals(0xFF0E0F10, ((ColorDrawable) mask("VestaMask").getBackground()).getColor());
+        wait(1300); assertEquals(0x40000000, ((ColorDrawable) mask("VestaMask").getBackground()).getColor());
+        tap("Навигация"); assertNull(mask("VestaMask")); ctl.pause(); ctl.resume(); wait(600); wait(1200); assertNotNull(mask("VestaMask")); ctl.pause(); assertNull(mask("VestaMask")); ctl.resume(); wait(600);
+        app.sendBroadcast(new Intent("com.lsec.pipdie")); settle(); assertNull(mask("VestaMask"));
+        tap("Настройки"); tap("Затемнение карты"); q("Сильнее"); tap("Затемнение карты"); act.onBackPressed(); wait(600); wait(5000); assertEquals(0, ((ColorDrawable) mask("VestaMask").getBackground()).getColor());
+    }
+
+    android.media.session.MediaController session;
+    void appear(int state) { MediaSession s = new MediaSession(app, "y"); session = s.getController(); shadowOf(session).setPackageName("ru.yandex.music"); state(state);
+        shadowOf((MediaSessionManager) app.getSystemService(Context.MEDIA_SESSION_SERVICE)).addController(session); settle(); }
+    void state(int st) { shadowOf(session).setPlaybackState(new PlaybackState.Builder().setState(st, 0, 1).build()); }
+    boolean spins() { return ((Loader) find(act.getWindow().getDecorView(), Loader.class)).on(); }
+
+    /** «Играть» поднимает плеер из фона, а если он молчит, открывает его за снимком экрана и возвращается. */
+    @Test public void raise() throws Exception {
+        FakeSys f = new FakeSys(); Sys.get = f; installAll(); bus(); app.getSharedPreferences("home", 0).edit().putString("slot_music", "ru.yandex.music/ru.yandex.music.Main").putBoolean("navWindow", false).commit();
+        Settings.Secure.putString(app.getContentResolver(), "enabled_notification_listeners", new ComponentName(app, MediaAccess.class).flattenToString());
+        ComponentName rc = new ComponentName("ru.yandex.music", "ru.yandex.music.Buttons"); shadowOf(app.getPackageManager()).addReceiverIfNotPresent(rc); try { shadowOf(app.getPackageManager()).addIntentFilterForReceiver(rc, new IntentFilter(Intent.ACTION_MEDIA_BUTTON)); } catch (Exception e) { throw new RuntimeException(e); }
+        open(); phone(); launched(); assertFalse(spins()); tap("Играть или пауза"); assertTrue(spins()); wait(400); shot("21-raising"); assertNull("окно не показано", next());
+        int keys = 0; for (Intent b : shadowOf(app).getBroadcastIntents()) if (Intent.ACTION_MEDIA_BUTTON.equals(b.getAction())) { assertEquals(rc, b.getComponent()); keys++; } assertEquals(2, keys);
+        appear(PlaybackState.STATE_PLAYING); wait(300); assertFalse(spins()); wait(12000); assertNull(next());
+        ((ShadowMediaSessionManager) shadowOf((MediaSessionManager) app.getSystemService(Context.MEDIA_SESSION_SERVICE))).clearControllers(); ctl.pause(); ctl.stop(); ctl.start(); ctl.resume(); settle();
+        tap("Играть или пауза"); assertTrue(spins()); wait(6600); Intent i = next(); assertEquals("ru.yandex.music", i.getComponent().getPackageName()); assertTrue((i.getFlags() & Intent.FLAG_ACTIVITY_NO_ANIMATION) != 0); assertNotNull(mask("VestaCurtain"));
+        ctl.pause(); ctl.stop(); assertNotNull("снимок держится", mask("VestaCurtain")); appear(PlaybackState.STATE_PLAYING); wait(500); i = next(); assertNotNull("возврат домой", i); assertEquals("ru.airat.vestahome.HomeActivity", i.getComponent().getClassName());
+        ctl.start(); ctl.resume(); wait(500); assertNull(mask("VestaCurtain")); assertFalse(spins());
+        ((ShadowMediaSessionManager) shadowOf((MediaSessionManager) app.getSystemService(Context.MEDIA_SESSION_SERVICE))).clearControllers(); ctl.pause(); ctl.stop(); ctl.start(); ctl.resume(); settle(); while (next() != null) { }
+        tap("Играть или пауза"); wait(6600); assertNotNull(next()); ctl.pause(); ctl.stop(); wait(6100); assertNotNull("вернулись и без ответа", next()); wait(3100); assertNull(mask("VestaCurtain")); ctl.start(); ctl.resume(); settle();
+        assertFalse("загрузка не вечная", spins());
+    }
+
+    /** Из двух экранов штатного Bluetooth нужна звонилка, даже если проигрыватель стоит первым или был выбран раньше. */
+    @Test public void dialer() throws Exception {
+        installAll(); app.getSharedPreferences("home", 0).edit().putString("slot_bt", "com.syu.bt/com.syu.bt.act.ActBtAvStart").commit(); bus(); open();
+        for (String s : new String[]{"Bluetooth-телефон", "Телефон"}) { tap(s); assertEquals("com.syu.bt.BtAct", next().getComponent().getClassName()); }
+        Apps a = new Apps(app, app.getSharedPreferences("home", 0)); Apps.App av = new Apps.App(), dial = new Apps.App(); av.cn = new ComponentName("com.syu.bt", "com.syu.bt.act.ActBtAvStart"); dial.cn = new ComponentName("com.syu.bt", "com.syu.bt.BtAct");
+        a.all = java.util.Arrays.asList(av, dial); assertSame(dial, a.slot(Apps.PHONE));
+        hold("Bluetooth-телефон"); q("Кнопка «Bluetooth-телефон»: выберите приложение"); GridView g = (GridView) find(act.getWindow().getDecorView(), GridView.class);
+        int at = -1; for (int i = 0; i < g.getAdapter().getCount(); i++) if (((Apps.App) g.getAdapter().getItem(i)).label.equals("Telegram")) at = i; g.performItemClick(null, at, at); settle(); tap("Bluetooth-телефон"); assertEquals("com.a.tele", launched());
+    }
+
+    /** Звонок поверх чужого приложения: свои кнопки внизу, на звонилке и дома их нет. */
+    @Test public void callBar() throws Exception {
+        FakeSys f = new FakeSys(); Sys.get = f; ShadowSettings.setCanDrawOverlays(true); installAll(); bus(); open(); phone(); View card = q("Карточка навигатора");
+        ctl.pause(); ctl.stop(); assertEquals("штатная панель не возвращается", "BluetoothMakeCall", stock()); assertNull(mask("VestaCall")); bt.cmds.clear();
+        bt.push(9, 4); bt.push(8, null, "1", "+79170000003"); wait(400); View b = mask("VestaCall"); assertNotNull(b); assertNotNull(byText(b, "Шиномонтаж")); assertNotNull(byText(b, "Входящий вызов"));
+        WindowManager.LayoutParams p = (WindowManager.LayoutParams) b.getLayoutParams(); assertEquals("нажатия мимо уходят приложению", 0, p.flags & WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE); assertTrue((p.flags & WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL) != 0);
+        b.measure(View.MeasureSpec.makeMeasureSpec(p.width, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(p.height, View.MeasureSpec.EXACTLY)); b.layout(0, 0, p.width, p.height); Bitmap m = Bitmap.createBitmap(p.width, p.height, Bitmap.Config.ARGB_8888); b.draw(new Canvas(m)); try (FileOutputStream o = new FileOutputStream(OUT + "/22-bar.png")) { m.compress(Bitmap.CompressFormat.PNG, 100, o); }
+        byText(b, "Ответить").performClick(); assertEquals("9", bt.cmds.get(0)); bt.push(9, 5); wait(1100); assertEquals(View.GONE, byText(b, "Ответить").getVisibility());
+        f.top = new ComponentName("com.syu.bt", "com.syu.bt.BtAct"); wait(1100); assertNull("на звонилке свои кнопки", mask("VestaCall")); f.top = new ComponentName("ru.yandex.yandexnavi", "x"); wait(1100); b = mask("VestaCall"); assertNotNull(b);
+        ctl.start(); ctl.resume(); settle(); assertNull(mask("VestaCall")); assertTrue(shown("Завершить")); tap("Приложения"); assertNotNull("список закрыл карточку", mask("VestaCall")); act.onBackPressed(); settle(); assertNull(mask("VestaCall")); ctl.pause(); wait(500); b = mask("VestaCall"); assertNotNull(b);
+        byText(b, "Завершить").performClick(); assertEquals("10", bt.cmds.get(1)); bt.push(9, 2); wait(300); assertNull(mask("VestaCall"));
     }
 
     @Test public void sun() {

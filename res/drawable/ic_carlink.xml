@@ -1,0 +1,7 @@
+<!-- Свой значок для связи с телефоном: экран машины, стрелка маршрута и «играть». -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="48dp" android:height="48dp" android:viewportWidth="48" android:viewportHeight="48">
+<path android:strokeColor="#F4F4F2" android:strokeWidth="2.6" android:strokeLineJoin="round" android:pathData="M8,10H40A3,3 0 0 1 43,13V32A3,3 0 0 1 40,35H8A3,3 0 0 1 5,32V13A3,3 0 0 1 8,10Z"/>
+<path android:strokeColor="#F4F4F2" android:strokeWidth="2.6" android:strokeLineCap="round" android:pathData="M17,40H31"/>
+<path android:fillColor="#F4F4F2" android:pathData="M16.5,15.5L22,29L16.5,26.4L11,29Z"/>
+<path android:fillColor="#F4F4F2" android:pathData="M28,16.2L37.5,22.3L28,28.4Z"/>
+</vector>

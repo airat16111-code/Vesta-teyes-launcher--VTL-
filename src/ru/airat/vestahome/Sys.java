@@ -87,6 +87,16 @@ class Sys {
         }
     }
 
+    /** Какой экран сейчас открыт, null: узнать нельзя. */
+    ComponentName top(Context c) {
+        try {
+            java.util.List<ActivityManager.RunningTaskInfo> l = ((ActivityManager) c.getSystemService(Context.ACTIVITY_SERVICE)).getRunningTasks(1);
+            return l == null || l.isEmpty() ? null : l.get(0).topActivity;
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
     /** Штатная оболочка, к которой можно вернуться. */
     ComponentName stock(Context c) {
         ComponentName found = null;

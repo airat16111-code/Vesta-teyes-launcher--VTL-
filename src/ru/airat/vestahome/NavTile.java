@@ -10,7 +10,7 @@ import android.graphics.Rect;
 import android.graphics.Shader;
 import android.graphics.drawable.Drawable;
 
-/** Скошенная плитка навигации внизу левой полосы, серая, как молдинг. */
+/** Скошенная плитка навигации внизу левой полосы, с белой линией по верхнему краю. */
 final class NavTile extends Drawable {
     private final Ui ui;
     private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -31,7 +31,7 @@ final class NavTile extends Drawable {
         boolean down = false;
         for (int s : getState()) if (s == android.R.attr.state_pressed || s == android.R.attr.state_focused) down = true;
         p.setStyle(Paint.Style.FILL);
-        p.setShader(new LinearGradient(0, b.top, 0, b.bottom, down ? ui.trim : ui.faint, ui.pressed, Shader.TileMode.CLAMP));
+        p.setShader(new LinearGradient(0, b.top, 0, b.bottom, down ? ui.faint : ui.pressed, ui.panel, Shader.TileMode.CLAMP));
         g.drawPath(path, p);
         p.setShader(null);
         p.setColor(ui.trim);

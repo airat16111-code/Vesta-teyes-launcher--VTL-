@@ -7,10 +7,13 @@ import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.graphics.Bitmap;
 import android.media.AudioManager;
+import android.media.browse.MediaBrowser;
 import android.media.MediaMetadata;
 import android.media.session.MediaController;
 import android.media.session.MediaSessionManager;
 import android.media.session.PlaybackState;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.Settings;
 import android.view.KeyEvent;
 
@@ -18,7 +21,12 @@ import java.util.List;
 
 /** Что играет в выбранном плеере и кнопки управления. Остальные плееры не показываются. */
 final class Player implements MediaSessionManager.OnActiveSessionsChangedListener {
-    interface Listener { void onPlayer(); }
+    interface Listener {
+        void onPlayer();
+        /** Плеер не заиграл из фона: открыть его незаметно. false, если это невозможно. */
+        boolean openHidden();
+        void onSilent();
+    }
 
     private final Context c;
     private final Listener listener;
@@ -27,6 +35,11 @@ final class Player implements MediaSessionManager.OnActiveSessionsChangedListene
     private MediaController now;
     private String bound;               // пакет выбранного плеера
     private boolean started;
+
+    private static final long AGAIN = 3000, OPEN = 6500, GIVE_UP = 11000, GIVE_UP_OPENED = 14000;
+    private final Handler h = new Handler(Looper.getMainLooper());
+    private MediaBrowser browser;
+    private boolean raising;            // нажали «играть», ждём звука
 
     Player(Context c, Listener l) {
         this.c = c;
@@ -54,6 +67,7 @@ final class Player implements MediaSessionManager.OnActiveSessionsChangedListene
     void bind(String pkg) {
         if (pkg == null ? bound == null : pkg.equals(bound)) return;
         bound = pkg;
+        rest();
         choose();
     }
 
@@ -77,6 +91,7 @@ final class Player implements MediaSessionManager.OnActiveSessionsChangedListene
     void stop() {
         if (started) manager().removeOnActiveSessionsChangedListener(this);
         started = false;
+        rest();
         attach(null);
     }
 
@@ -104,7 +119,10 @@ final class Player implements MediaSessionManager.OnActiveSessionsChangedListene
                 started = false;
             }
         }
+        boolean fresh = best != null && now == null;
         attach(best);
+        if (raising && playing()) rest();
+        else if (raising && fresh) h.postDelayed(again, 500);
         listener.onPlayer();
     }
 
@@ -147,9 +165,88 @@ final class Player implements MediaSessionManager.OnActiveSessionsChangedListene
     }
 
     void toggle() {
-        if (now == null) key(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE);
-        else if (playing()) now.getTransportControls().pause();
-        else now.getTransportControls().play();
+        if (raising) return;            // уже поднимаем, повторное нажатие поставило бы на паузу
+        if (playing()) now.getTransportControls().pause();
+        else if (bound == null) return;
+        else if (!started) key(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE);     // ответа плеера всё равно не увидим
+        else raise();
+    }
+
+    /** Плеер поднимается, звука ещё нет. */
+    boolean raising() { return raising; }
+
+    /**
+     * Заиграть без показа приложения. Сначала будим его службу в фоне, потом повторяем просьбу,
+     * и только если звука так и нет, просим экран открыть плеер незаметно.
+     */
+    private void raise() {
+        raising = true;
+        if (now != null) now.getTransportControls().play();
+        else if (!connect()) key(KeyEvent.KEYCODE_MEDIA_PLAY);
+        h.postDelayed(again, AGAIN);
+        h.postDelayed(open, OPEN);
+        h.postDelayed(silent, GIVE_UP);
+        listener.onPlayer();
+    }
+
+    private void rest() {
+        raising = false;
+        h.removeCallbacks(again);
+        h.removeCallbacks(open);
+        h.removeCallbacks(silent);
+        if (browser != null) {
+            final MediaBrowser b = browser;
+            browser = null;
+            // Пока плеер не удержит себя сам, связь не рвём, иначе Android может закрыть его службу.
+            h.postDelayed(new Runnable() { @Override public void run() { b.disconnect(); } }, 5000);
+        }
+    }
+
+    private final Runnable again = new Runnable() {
+        @Override public void run() {
+            if (!raising || playing()) return;
+            if (now != null) now.getTransportControls().play(); else key(KeyEvent.KEYCODE_MEDIA_PLAY);
+        }
+    };
+
+    private final Runnable open = new Runnable() {
+        @Override public void run() {
+            if (!raising || !listener.openHidden()) return;
+            h.removeCallbacks(silent);
+            h.postDelayed(silent, GIVE_UP_OPENED - OPEN);
+            h.postDelayed(again, 2500);
+        }
+    };
+
+    private final Runnable silent = new Runnable() {
+        @Override public void run() {
+            if (!raising) return;
+            rest();
+            listener.onPlayer();
+            listener.onSilent();
+        }
+    };
+
+    /** Служба, через которую плееры отдают музыку машине и часам: её подключение запускает плеер без окна. */
+    private boolean connect() {
+        List<ResolveInfo> to = c.getPackageManager().queryIntentServices(
+                new Intent("android.media.browse.MediaBrowserService").setPackage(bound), 0);
+        if (to.isEmpty()) return false;
+        browser = new MediaBrowser(c, new ComponentName(bound, to.get(0).serviceInfo.name), new MediaBrowser.ConnectionCallback() {
+            @Override public void onConnected() {
+                if (raising && browser != null) new MediaController(c, browser.getSessionToken()).getTransportControls().play();
+            }
+            @Override public void onConnectionFailed() {
+                if (raising) key(KeyEvent.KEYCODE_MEDIA_PLAY);
+            }
+        }, null);
+        try {
+            browser.connect();
+            return true;
+        } catch (RuntimeException e) {
+            browser = null;
+            return false;
+        }
     }
 
     void next() {

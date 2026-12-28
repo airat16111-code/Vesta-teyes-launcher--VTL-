@@ -14,33 +14,38 @@ import android.widget.TextView;
 
 /** Цвета салона и размеры. Все размеры заданы для экрана 2000x1140 и масштабируются под реальный. */
 final class Ui {
+    /** Все надписи только этих размеров: единицы в верхней строке, подписи, обычный текст, заголовки и значения, расстояние до поворота. */
+    static final float XS = 24, S = 28, M = 34, L = 44, XL = 104;
+    /** Скругление карточек и кнопок. */
+    static final float R = 10;
+
     final Context c;
     final float k;
     final boolean night;
 
-    final int bgTop, bgBottom, panel, panelEdge, pressed, text, dim, faint, trim, rail;
+    final int bgTop, bgBottom, panel, panelEdge, pressed, text, dim, faint, trim, rail, alarm;
 
-    private static Typeface light, regular, medium;
+    private static Typeface regular, medium;
 
     Ui(Context c, float k, boolean night) {
         this.c = c;
         this.k = k;
         this.night = night;
-        // Чёрно-графитовый пластик, серый молдинг, белая подсветка кнопок.
-        bgTop = night ? 0xFF080909 : 0xFF151617;
-        bgBottom = night ? 0xFF050505 : 0xFF0D0E0F;
-        panel = night ? 0xFF101112 : 0xFF1D1F20;
-        panelEdge = night ? 0xFF1C1D1F : 0xFF2C2E30;
-        pressed = night ? 0xFF222426 : 0xFF313436;
-        text = night ? 0xFFCFCFCC : 0xFFF4F4F2;
-        dim = night ? 0xFF858789 : 0xFFA6A9AB;
-        faint = night ? 0xFF3A3C3E : 0xFF55585B;
-        rail = night ? 0xFF0C0D0D : 0xFF1A1C1D;
-        trim = night ? 0xFF5C5F62 : 0xFF8F9396;
+        // Как на приборке: чёрное поле, белые цифры и тонкие линии, красный только для тревоги.
+        bgTop = night ? 0xFF030303 : 0xFF08090A;
+        bgBottom = night ? 0xFF000000 : 0xFF040405;
+        panel = night ? 0xFF070808 : 0xFF0E0F10;
+        panelEdge = night ? 0xFF2A2C2E : 0xFF45484B;
+        pressed = night ? 0xFF1B1D1F : 0xFF2A2D2F;
+        text = night ? 0xFFD2D3D3 : 0xFFFFFFFF;
+        dim = night ? 0xFF85888B : 0xFFA9ADB0;
+        faint = night ? 0xFF303335 : 0xFF4A4E51;
+        rail = night ? 0xFF050505 : 0xFF0A0B0B;
+        trim = night ? 0xFF8A8D8F : 0xFFE6E8E9;
+        alarm = night ? 0xFFB8302A : 0xFFE5382F;
         if (regular == null) {
-            light = Typeface.createFromAsset(c.getAssets(), "fonts/onest-300.ttf");
-            regular = Typeface.createFromAsset(c.getAssets(), "fonts/onest-400.ttf");
-            medium = Typeface.createFromAsset(c.getAssets(), "fonts/onest-500.ttf");
+            regular = Typeface.createFromAsset(c.getAssets(), "fonts/exo2-400.ttf");
+            medium = Typeface.createFromAsset(c.getAssets(), "fonts/exo2-500.ttf");
         }
     }
 
@@ -48,7 +53,6 @@ final class Ui {
         return Math.round(v * k);
     }
 
-    Typeface light() { return light; }
     Typeface regular() { return regular; }
     Typeface medium() { return medium; }
 
@@ -59,6 +63,7 @@ final class Ui {
         t.setTextColor(color);
         t.setTypeface(face);
         t.setIncludeFontPadding(false);
+        t.setFontFeatureSettings("tnum");       // все цифры одной ширины, строка не дёргается при смене значения
         t.setSingleLine(true);
         t.setEllipsize(TextUtils.TruncateAt.END);
         return t;
@@ -82,7 +87,7 @@ final class Ui {
     }
 
     Drawable panelBg() {
-        return box(panel, panelEdge, 22);
+        return box(panel, panelEdge, R);
     }
 
     /** Фон кнопки: в покое base, при нажатии и фокусе светлее. */
@@ -92,6 +97,22 @@ final class Ui {
         s.addState(new int[]{android.R.attr.state_focused}, box(pressed, trim, radius));
         s.addState(new int[]{}, box(base, edge, radius));
         return s;
+    }
+
+    /** Плавно показать или убрать; убранное не ловит нажатий. */
+    static void fade(final View v, boolean show, long ms) {
+        v.animate().cancel();
+        if (!v.isAttachedToWindow()) {
+            v.setVisibility(show ? View.VISIBLE : View.GONE);
+        } else if (show) {
+            if (v.getVisibility() != View.VISIBLE) v.setAlpha(0);
+            v.setVisibility(View.VISIBLE);
+            v.animate().alpha(1).setDuration(ms).withEndAction(null);
+        } else if (v.getVisibility() == View.VISIBLE) {
+            v.animate().alpha(0).setDuration(ms).withEndAction(new Runnable() {
+                @Override public void run() { v.setVisibility(View.GONE); }
+            });
+        }
     }
 
     LinearLayout row() {
