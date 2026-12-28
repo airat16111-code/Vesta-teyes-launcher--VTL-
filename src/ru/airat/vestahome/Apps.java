@@ -29,7 +29,6 @@ import java.util.Map;
 final class Apps {
     static final class App {
         String label;
-        String small;       // подпись под значком, если полное имя не помещается
         ComponentName cn;
         Bitmap icon;
         String id() { return cn.flattenToString(); }
@@ -66,10 +65,7 @@ final class Apps {
             a.cn = new ComponentName(r.activityInfo.packageName, r.activityInfo.name);
             a.label = String.valueOf(r.loadLabel(pm)).trim();
             boolean link = carLink(a);
-            if (link) {
-                a.label = "Android Auto / CarPlay";
-                a.small = "Auto / CarPlay";
-            }
+            if (link) a.label = "Android Auto/Car Play";
             App o = old.get(a.id());
             a.icon = o != null && o.icon.getWidth() == iconPx ? o.icon
                     : render(link ? c.getDrawable(R.drawable.ic_carlink) : icon(pm, r), iconPx);
@@ -101,7 +97,10 @@ final class Apps {
         return r.loadIcon(pm);
     }
 
-    /** Все значки приводятся к одному скруглённому квадрату. */
+    /**
+     * Все значки приводятся к одному скруглённому квадрату и занимают его целиком. У старых приложений картинка
+     * бывает с прозрачными полями: поля срезаются, а квадратная или круглая картинка растягивается до краёв.
+     */
     static Bitmap render(Drawable d, int s) {
         Bitmap src = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888);
         Canvas g = new Canvas(src);
@@ -114,12 +113,49 @@ final class Apps {
                 layer.draw(g);
             }
         } else {
-            g.drawColor(0xFF3A3D40);
-            int in = Math.round(s * 0.12f);
-            d.setBounds(in, in, s - in, s - in);
+            d.setBounds(0, 0, s, s);
             d.draw(g);
         }
-        return round(src, s * 0.24f);
+        return round(fill(src), s * 0.24f);
+    }
+
+    private static final int PLATE = 0xFF3A3D40;
+
+    private static Bitmap fill(Bitmap src) {
+        int s = src.getWidth();
+        int[] px = new int[s * s];
+        src.getPixels(px, 0, s, 0, 0, s, s);
+        int left = s, top = s, right = -1, bottom = -1, solid = 0;
+        for (int i = 0; i < px.length; i++) {
+            if (px[i] >>> 24 < 128) continue;
+            solid++;
+            left = Math.min(left, i % s);
+            right = Math.max(right, i % s);
+            top = Math.min(top, i / s);
+            bottom = Math.max(bottom, i / s);
+        }
+        if (solid == 0 || solid > px.length * 0.98f) return src;
+        int w = right - left + 1, h = bottom - top + 1;
+        boolean plate = solid > w * h * 0.72f && w < h * 1.2f && h < w * 1.2f;     // квадрат или круг, а не отдельный рисунок
+        Bitmap out = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888);
+        Canvas g = new Canvas(out);
+        g.drawColor(plate ? rim(px, s, left, top, right, bottom) : PLATE);
+        float k = (plate ? s : s * 0.7f) / (plate ? Math.min(w, h) : Math.max(w, h));
+        g.translate(s / 2f, s / 2f);
+        g.scale(k, k);
+        g.drawBitmap(src, -(left + w / 2f), -(top + h / 2f), new Paint(Paint.FILTER_BITMAP_FLAG));
+        return out;
+    }
+
+    /** Средний цвет у середины каждого края: им заполняются углы, которых у картинки нет. */
+    private static int rim(int[] px, int s, int left, int top, int right, int bottom) {
+        int x = (left + right) / 2, y = (top + bottom) / 2, in = Math.max(2, (right - left) / 20), r = 0, g = 0, b = 0;
+        for (int at : new int[]{y * s + left + in, y * s + right - in, (top + in) * s + x, (bottom - in) * s + x}) {
+            r += px[at] >> 16 & 255;
+            g += px[at] >> 8 & 255;
+            b += px[at] & 255;
+        }
+        return 0xFF000000 | r / 4 << 16 | g / 4 << 8 | b / 4;
     }
 
     static Bitmap round(Bitmap src, float r) {

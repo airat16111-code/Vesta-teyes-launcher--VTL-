@@ -17,6 +17,7 @@ final class NavWindow {
     private final Context c;
     private final SharedPreferences p;
     private boolean shown;
+    private boolean ours;       // окно прошивки создано с нашими размерами
 
     NavWindow(Context c, SharedPreferences p) {
         this.c = c;
@@ -37,7 +38,11 @@ final class NavWindow {
         String pkg = a.cn.getPackageName(), oldPkg = s.prop(PKG), oldRect = s.prop(RECT);
         String rect = r.left + " " + r.top + " " + r.right + " " + r.bottom;
         boolean same = pkg.equals(oldPkg) && rect.equals(oldRect);
+        ours = true;
         if (same && visible()) return true;
+        // Чьё место было до нас: его вернём, когда откроется другая оболочка.
+        if (!oldRect.isEmpty() && !oldRect.equals(p.getString("ownRect", ""))) p.edit().putString("stockRect", oldRect).apply();
+        p.edit().putString("ownRect", rect).apply();
         if (!same) {
             // Прошивка запоминает место при создании окна, поэтому старое окно надо закрыть.
             if (!oldRect.isEmpty() && !oldPkg.isEmpty()) {
@@ -57,6 +62,22 @@ final class NavWindow {
         if (!supported()) return;
         shown = false;
         Sys.get.pipVisible(false);
+    }
+
+    boolean ours() { return ours; }
+
+    /**
+     * Открывается другая оболочка. Прошивка не меняет размер уже созданного окна, поэтому Навигатор надо закрыть
+     * совсем: тогда другая оболочка откроет его заново на своём месте.
+     */
+    void release() {
+        if (!ours) return;
+        ours = false;
+        hide();
+        Sys s = Sys.get;
+        if (s.prop(RECT).equals(p.getString("ownRect", ""))) s.prop(RECT, p.getString("stockRect", ""));
+        String pkg = s.prop(PKG);
+        if (!pkg.isEmpty()) s.forceStop(c, pkg);
     }
 
     /** Окно закрыла сама прошивка: Навигатор вышел или упал. */

@@ -27,10 +27,9 @@ final class Gauge extends Drawable {
     }
 
     @Override public void draw(Canvas g) {
-        if (!isVisible()) return;
         Rect b = getBounds();
-        float left = b.left + ui.px(22), right = b.right - ui.px(22), bottom = b.bottom - ui.px(6);
-        float tall = ui.px(15), bar = ui.px(8), line = Math.max(1, ui.px(2)), w = right - left, gap = ui.px(3);
+        float left = b.left, right = b.right, bottom = b.bottom;
+        float tall = ui.px(24), bar = ui.px(13), line = Math.max(1, ui.px(2)), w = right - left, gap = ui.px(3);
         int on = alarm ? ui.alarm : ui.text;
         p.setColor(ui.faint);
         g.drawRect(left, bottom - bar, right, bottom, p);

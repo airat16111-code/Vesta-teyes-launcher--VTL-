@@ -36,9 +36,12 @@ final class Player implements MediaSessionManager.OnActiveSessionsChangedListene
     private String bound;               // пакет выбранного плеера
     private boolean started;
 
-    private static final long AGAIN = 3000, OPEN = 6500, GIVE_UP = 11000, GIVE_UP_OPENED = 14000;
+    private static final long AGAIN = 2500, SEARCH = 4500, OPEN = 7500, GIVE_UP = 12000, GIVE_UP_OPENED = 15000, WARM = 3000;
     private final Handler h = new Handler(Looper.getMainLooper());
     private MediaBrowser browser;
+    private MediaController idle;       // сеанс, который плеер отдал при подключении, даже если он ещё не активен
+    /** Чем закончился последний запуск музыки, для экрана «Данные машины». */
+    String trace = "не запускался";
     private boolean raising;            // нажали «играть», ждём звука
 
     Player(Context c, Listener l) {
@@ -68,6 +71,9 @@ final class Player implements MediaSessionManager.OnActiveSessionsChangedListene
         if (pkg == null ? bound == null : pkg.equals(bound)) return;
         bound = pkg;
         rest();
+        leave();
+        h.removeCallbacks(warm);
+        h.postDelayed(warm, WARM);
         choose();
     }
 
@@ -86,12 +92,16 @@ final class Player implements MediaSessionManager.OnActiveSessionsChangedListene
             }
         }
         choose();
+        h.removeCallbacks(warm);
+        h.postDelayed(warm, WARM);
     }
 
     void stop() {
+        h.removeCallbacks(warm);
         if (started) manager().removeOnActiveSessionsChangedListener(this);
         started = false;
         rest();
+        leave();
         attach(null);
     }
 
@@ -121,7 +131,10 @@ final class Player implements MediaSessionManager.OnActiveSessionsChangedListene
         }
         boolean fresh = best != null && now == null;
         attach(best);
-        if (raising && playing()) rest();
+        if (raising && playing()) {
+            note("играет");
+            rest();
+        }
         else if (raising && fresh) h.postDelayed(again, 500);
         listener.onPlayer();
     }
@@ -181,37 +194,51 @@ final class Player implements MediaSessionManager.OnActiveSessionsChangedListene
      */
     private void raise() {
         raising = true;
-        if (now != null) now.getTransportControls().play();
-        else if (!connect()) key(KeyEvent.KEYCODE_MEDIA_PLAY);
+        trace = "нажали";
+        if (now != null) note("сеанс есть");
+        if (!ask() && !connect()) key(KeyEvent.KEYCODE_MEDIA_PLAY);
         h.postDelayed(again, AGAIN);
+        h.postDelayed(search, SEARCH);
         h.postDelayed(open, OPEN);
         h.postDelayed(silent, GIVE_UP);
         listener.onPlayer();
     }
 
+    private void note(String s) { trace += ", " + s; }
+
+    private boolean ask() {
+        MediaController m = now != null ? now : idle;
+        if (m != null) m.getTransportControls().play();
+        return m != null;
+    }
+
     private void rest() {
         raising = false;
-        h.removeCallbacks(again);
-        h.removeCallbacks(open);
-        h.removeCallbacks(silent);
-        if (browser != null) {
-            final MediaBrowser b = browser;
-            browser = null;
-            // Пока плеер не удержит себя сам, связь не рвём, иначе Android может закрыть его службу.
-            h.postDelayed(new Runnable() { @Override public void run() { b.disconnect(); } }, 5000);
-        }
+        for (Runnable r : new Runnable[]{again, search, open, silent}) h.removeCallbacks(r);
     }
 
     private final Runnable again = new Runnable() {
         @Override public void run() {
             if (!raising || playing()) return;
-            if (now != null) now.getTransportControls().play(); else key(KeyEvent.KEYCODE_MEDIA_PLAY);
+            ask();
+            if (now == null) key(KeyEvent.KEYCODE_MEDIA_PLAY);
+        }
+    };
+
+    /** Пустой поиск по правилам Android значит «включи что-нибудь»: для плеера, которому нечего продолжать. */
+    private final Runnable search = new Runnable() {
+        @Override public void run() {
+            MediaController m = now != null ? now : idle;
+            if (!raising || playing() || m == null) return;
+            note("просьба включить что-нибудь");
+            m.getTransportControls().playFromSearch("", null);
         }
     };
 
     private final Runnable open = new Runnable() {
         @Override public void run() {
             if (!raising || !listener.openHidden()) return;
+            note("открыт за снимком");
             h.removeCallbacks(silent);
             h.postDelayed(silent, GIVE_UP_OPENED - OPEN);
             h.postDelayed(again, 2500);
@@ -222,31 +249,59 @@ final class Player implements MediaSessionManager.OnActiveSessionsChangedListene
         @Override public void run() {
             if (!raising) return;
             rest();
+            note("звука нет");
             listener.onPlayer();
             listener.onSilent();
         }
     };
 
-    /** Служба, через которую плееры отдают музыку машине и часам: её подключение запускает плеер без окна. */
+    /**
+     * Служба, через которую плееры отдают музыку машине и часам: её подключение запускает плеер без окна.
+     * Подключаемся заранее, пока открыт главный экран, чтобы музыка начиналась сразу.
+     */
     private boolean connect() {
+        if (browser != null) return true;
+        if (bound == null) return false;
         List<ResolveInfo> to = c.getPackageManager().queryIntentServices(
                 new Intent("android.media.browse.MediaBrowserService").setPackage(bound), 0);
-        if (to.isEmpty()) return false;
+        if (to.isEmpty()) {
+            if (raising) note("фоновой службы нет");
+            return false;
+        }
         browser = new MediaBrowser(c, new ComponentName(bound, to.get(0).serviceInfo.name), new MediaBrowser.ConnectionCallback() {
             @Override public void onConnected() {
-                if (raising && browser != null) new MediaController(c, browser.getSessionToken()).getTransportControls().play();
+                if (browser == null) return;
+                idle = new MediaController(c, browser.getSessionToken());
+                if (!raising) return;
+                note("служба подключена");
+                ask();
             }
+            @Override public void onConnectionSuspended() { idle = null; }
             @Override public void onConnectionFailed() {
-                if (raising) key(KeyEvent.KEYCODE_MEDIA_PLAY);
+                leave();
+                if (!raising) return;
+                note("служба отказала");
+                key(KeyEvent.KEYCODE_MEDIA_PLAY);
             }
         }, null);
         try {
             browser.connect();
             return true;
         } catch (RuntimeException e) {
-            browser = null;
+            leave();
             return false;
         }
+    }
+
+    private final Runnable warm = new Runnable() { @Override public void run() { if (started) connect(); } };
+
+    private void leave() {
+        final MediaBrowser b = browser;
+        browser = null;
+        idle = null;
+        if (b == null) return;
+        // Играющий плеер к этому времени держит себя сам.
+        h.postDelayed(new Runnable() { @Override public void run() { b.disconnect(); } }, 5000);
     }
 
     void next() {
@@ -260,7 +315,9 @@ final class Player implements MediaSessionManager.OnActiveSessionsChangedListene
     /** Плеер ещё не запущен или трек не виден: шлём медиакнопку прямо выбранному приложению. */
     private void key(int code) {
         if (bound == null) return;
-        Intent i = new Intent(Intent.ACTION_MEDIA_BUTTON).setPackage(bound);
+        Intent i = new Intent(Intent.ACTION_MEDIA_BUTTON).setPackage(bound)
+                // Плеер, закрытый системой принудительно, без этого флага кнопку не получит.
+                .addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES | Intent.FLAG_RECEIVER_FOREGROUND);
         List<ResolveInfo> to = c.getPackageManager().queryBroadcastReceivers(i, 0);
         if (to.isEmpty()) {
             AudioManager a = (AudioManager) c.getSystemService(Context.AUDIO_SERVICE);

@@ -16,14 +16,16 @@ import android.widget.TextView;
 final class Ui {
     /** Все надписи только этих размеров: единицы в верхней строке, подписи, обычный текст, заголовки и значения, расстояние до поворота. */
     static final float XS = 24, S = 28, M = 34, L = 44, XL = 104;
+    /** Шаг сетки 8: поля карточек, промежутки между ними. */
+    static final int PAD = 40, GAP = 24;
     /** Скругление карточек и кнопок. */
-    static final float R = 10;
+    static final float R = 16;
 
     final Context c;
     final float k;
     final boolean night;
 
-    final int bgTop, bgBottom, panel, panelEdge, pressed, text, dim, faint, trim, rail, alarm;
+    final int bgTop, bgBottom, panel, panelEdge, pressed, text, dim, faint, trim, railTop, alarm;
 
     private static Typeface regular, medium;
 
@@ -31,17 +33,17 @@ final class Ui {
         this.c = c;
         this.k = k;
         this.night = night;
-        // Как на приборке: чёрное поле, белые цифры и тонкие линии, красный только для тревоги.
-        bgTop = night ? 0xFF030303 : 0xFF08090A;
-        bgBottom = night ? 0xFF000000 : 0xFF040405;
-        panel = night ? 0xFF070808 : 0xFF0E0F10;
-        panelEdge = night ? 0xFF2A2C2E : 0xFF45484B;
-        pressed = night ? 0xFF1B1D1F : 0xFF2A2D2F;
-        text = night ? 0xFFD2D3D3 : 0xFFFFFFFF;
-        dim = night ? 0xFF85888B : 0xFFA9ADB0;
-        faint = night ? 0xFF303335 : 0xFF4A4E51;
-        rail = night ? 0xFF050505 : 0xFF0A0B0B;
-        trim = night ? 0xFF8A8D8F : 0xFFE6E8E9;
+        // Графитовый пластик салона и белые цифры приборки, красный только для тревоги.
+        bgTop = night ? 0xFF060607 : 0xFF111213;
+        bgBottom = night ? 0xFF030303 : 0xFF090A0A;
+        panel = night ? 0xFF0C0D0E : 0xFF18191B;
+        panelEdge = night ? 0xFF151718 : 0xFF242628;     // едва светлее карточки: отделяет заливка, а не линия
+        pressed = night ? 0xFF1F2123 : 0xFF2F3235;
+        text = night ? 0xFFD0D1D0 : 0xFFFAFAF9;
+        dim = night ? 0xFF85888A : 0xFFA8ABAD;
+        faint = night ? 0xFF35383A : 0xFF505356;
+        railTop = night ? 0xFF16181A : 0xFF25282B;
+        trim = night ? 0xFF737678 : 0xFFBCBFC1;
         alarm = night ? 0xFFB8302A : 0xFFE5382F;
         if (regular == null) {
             regular = Typeface.createFromAsset(c.getAssets(), "fonts/exo2-400.ttf");
@@ -82,12 +84,20 @@ final class Ui {
         GradientDrawable d = new GradientDrawable();
         d.setColor(fill);
         d.setCornerRadius(radius * k);
-        if (edge != 0) d.setStroke(Math.max(1, px(1.5f)), edge);
+        if (edge != 0) d.setStroke(Math.max(1, px(3)), edge);
         return d;
     }
 
     Drawable panelBg() {
         return box(panel, panelEdge, R);
+    }
+
+    /** Левая полоса: такая же карточка, но с переходом света сверху вниз, как у плитки навигации. */
+    Drawable railBg() {
+        GradientDrawable d = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[]{railTop, panel});
+        d.setCornerRadius(R * k);
+        d.setStroke(Math.max(1, px(3)), panelEdge);
+        return d;
     }
 
     /** Фон кнопки: в покое base, при нажатии и фокусе светлее. */

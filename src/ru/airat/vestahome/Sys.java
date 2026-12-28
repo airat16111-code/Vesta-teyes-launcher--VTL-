@@ -87,6 +87,18 @@ class Sys {
         }
     }
 
+    /** Снимок всего экрана вместе с живой картой или null. */
+    android.graphics.Bitmap screen(int w, int h, int rotation) {
+        try {
+            return (android.graphics.Bitmap) Class.forName("android.view.SurfaceControl")
+                    .getMethod("screenshot", android.graphics.Rect.class, int.class, int.class, int.class)
+                    .invoke(null, new android.graphics.Rect(), w, h, rotation);
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+            Log.w(TAG, "screenshot", e);
+            return null;
+        }
+    }
+
     /** Какой экран сейчас открыт, null: узнать нельзя. */
     ComponentName top(Context c) {
         try {
@@ -95,6 +107,16 @@ class Sys {
         } catch (RuntimeException e) {
             return null;
         }
+    }
+
+    /** Открыт главный экран другой оболочки. */
+    boolean otherHome(Context c) {
+        ComponentName top = top(c);
+        if (top == null || top.getPackageName().equals(c.getPackageName())) return false;
+        if (top.getPackageName().startsWith("com.android.launcher")) return true;
+        for (ResolveInfo r : c.getPackageManager().queryIntentActivities(home(), PackageManager.MATCH_ALL))
+            if (top.equals(new ComponentName(r.activityInfo.packageName, r.activityInfo.name))) return true;
+        return false;
     }
 
     /** Штатная оболочка, к которой можно вернуться. */

@@ -25,13 +25,16 @@ final class NavTile extends Drawable {
         Path path = new Path();
         path.moveTo(b.left, b.top + cut);
         path.lineTo(b.right, b.top);
-        path.lineTo(b.right, b.bottom);
-        path.lineTo(b.left, b.bottom);
+        float r = ui.px(Ui.R);      // нижние углы повторяют углы полосы
+        path.lineTo(b.right, b.bottom - r);
+        path.quadTo(b.right, b.bottom, b.right - r, b.bottom);
+        path.lineTo(b.left + r, b.bottom);
+        path.quadTo(b.left, b.bottom, b.left, b.bottom - r);
         path.close();
         boolean down = false;
         for (int s : getState()) if (s == android.R.attr.state_pressed || s == android.R.attr.state_focused) down = true;
         p.setStyle(Paint.Style.FILL);
-        p.setShader(new LinearGradient(0, b.top, 0, b.bottom, down ? ui.faint : ui.pressed, ui.panel, Shader.TileMode.CLAMP));
+        p.setShader(new LinearGradient(0, b.top, 0, b.bottom, down ? ui.trim : ui.faint, ui.pressed, Shader.TileMode.CLAMP));
         g.drawPath(path, p);
         p.setShader(null);
         p.setColor(ui.trim);

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Обычная сборка. Для системной build.sh меняет имя пакета и подставляет sharedUserId и разрешения вместо меток. -->
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="ru.airat.vestahome" android:versionCode="7" android:versionName="2.2">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="ru.airat.vestahome" android:versionCode="8" android:versionName="2.3">
 <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="29"/>
 <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
 <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
