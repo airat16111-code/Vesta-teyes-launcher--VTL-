@@ -2,6 +2,7 @@ package ru.airat.vestahome;
 
 import android.content.ComponentName;
 import android.content.Context;
+import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.media.AudioManager;
 import android.media.MediaMetadata;
@@ -20,6 +21,7 @@ final class Player implements MediaSessionManager.OnActiveSessionsChangedListene
     private final Context c;
     private final Listener listener;
     private final ComponentName access;
+    private final boolean system;       // системной сборке разрешение не нужно
     private MediaController now;
     private boolean started;
 
@@ -27,6 +29,7 @@ final class Player implements MediaSessionManager.OnActiveSessionsChangedListene
         this.c = c;
         this.listener = l;
         access = new ComponentName(c, MediaAccess.class);
+        system = c.checkSelfPermission("android.permission.MEDIA_CONTENT_CONTROL") == PackageManager.PERMISSION_GRANTED;
     }
 
     private final MediaController.Callback cb = new MediaController.Callback() {
@@ -35,7 +38,11 @@ final class Player implements MediaSessionManager.OnActiveSessionsChangedListene
         @Override public void onSessionDestroyed() { choose(); }
     };
 
-    boolean allowed() {
+    /** Виден ли текущий трек. */
+    boolean allowed() { return system || notifications(); }
+
+    /** Есть ли доступ к уведомлениям, из них берутся повороты. */
+    boolean notifications() {
         String s = Settings.Secure.getString(c.getContentResolver(), "enabled_notification_listeners");
         return s != null && s.contains(access.flattenToString());
     }
@@ -43,7 +50,7 @@ final class Player implements MediaSessionManager.OnActiveSessionsChangedListene
     void start() {
         if (!started && allowed()) {
             try {
-                manager().addOnActiveSessionsChangedListener(this, access);
+                manager().addOnActiveSessionsChangedListener(this, key());
                 started = true;
             } catch (SecurityException e) {
                 started = false;
@@ -58,6 +65,8 @@ final class Player implements MediaSessionManager.OnActiveSessionsChangedListene
         attach(null);
     }
 
+    private ComponentName key() { return system ? null : access; }
+
     private MediaSessionManager manager() {
         return (MediaSessionManager) c.getSystemService(Context.MEDIA_SESSION_SERVICE);
     }
@@ -71,7 +80,7 @@ final class Player implements MediaSessionManager.OnActiveSessionsChangedListene
         MediaController best = null;
         if (started) {
             try {
-                for (MediaController m : manager().getActiveSessions(access)) {
+                for (MediaController m : manager().getActiveSessions(key())) {
                     if (best == null) best = m;
                     if (isPlaying(m)) { best = m; break; }
                 }

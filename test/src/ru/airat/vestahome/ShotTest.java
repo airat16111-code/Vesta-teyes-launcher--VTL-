@@ -126,10 +126,13 @@ public class ShotTest {
     String launched() { Intent i = shadowOf(act).getNextStartedActivity(); if (i == null) i = shadowOf(app).getNextStartedActivity(); return i == null ? null : i.getComponent() == null ? i.getAction() : i.getComponent().getPackageName(); }
 
     @Test public void full() throws Exception {
-        installAll(); music();
+        installAll(); music(); bus().now.put(4, 0);
+        app.getSharedPreferences("home", 0).edit().putFloat("lat", 55.75f).putFloat("lon", 37.62f).putFloat("tripMeters", 12400).putLong("tripMoving", 36 * 60000L).putLong("tripAt", System.currentTimeMillis()).commit();
         shadowOf(app).grantPermissions(Manifest.permission.ACCESS_FINE_LOCATION);
         open(); fix(84);
         shot("1-home-day");
+        assertTrue((act.getWindow().getAttributes().flags & WindowManager.LayoutParams.FLAG_FULLSCREEN) != 0);
+        assertTrue((act.getWindow().getDecorView().getSystemUiVisibility() & View.SYSTEM_UI_FLAG_FULLSCREEN) != 0);
         assertNull(byText(act.getWindow().getDecorView(), "Радио"));
         tap("Навигация"); assertEquals("ru.yandex.yandexnavi", launched());
         tap("Телефон"); assertEquals("com.syu.bt", launched());
@@ -149,9 +152,9 @@ public class ShotTest {
         shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(2)); settle();
         tap("Ночной вид"); assertTrue(app.getSharedPreferences("home", 0).getString("night", "").matches("on|auto"));
         tap("Ночной вид");
-        tap("Навигатор на весь экран"); assertEquals("ru.yandex.yandexnavi", launched());
+        tap("Карточка навигатора"); assertEquals("ru.yandex.yandexnavi", launched());
         tap("Сменить плеер"); q("Кнопка «Плеер»: выберите приложение"); tap("Закрыть");
-        tap("Настройки"); shot("4-settings");
+        tap("Настройки"); shot("4-settings-plain");
         tap("Главный экран по умолчанию"); assertEquals(Settings.ACTION_HOME_SETTINGS, launched());
     }
 
@@ -186,74 +189,95 @@ public class ShotTest {
         // Маршрут закончился: уведомление без разметки.
         post(new android.app.Notification.Builder(app, "nav").setCategory("navigation").setContentTitle("Навигатор запущен").build());
         assertNull(MediaAccess.route); q("Включите в нём «Фоновую навигацию», и повороты появятся здесь");
-        tap("Карта на этом месте"); q("Карта на главном экране"); shot("11-window-help");
-        q("Включить карту"); tap("Для разработчиков"); assertEquals(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS, launched());
     }
 
-    /** Свободные окна разрешены: Навигатор ставится ровно на карточку, а при неудаче больше не открывается сам. */
-    @Test public void window() throws Exception {
-        installAll(); Settings.Global.putInt(app.getContentResolver(), "enable_freeform_support", 1);
-        open(); while (launched() != null);
-        ctl.pause(); ctl.resume(); shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(1));
-        org.robolectric.shadows.ShadowActivity.IntentForResult f = shadowOf(act).getNextStartedActivityForResult();
-        assertEquals("ru.yandex.yandexnavi", f.intent.getComponent().getPackageName());
-        assertEquals(5, f.options.getInt("android.activity.windowingMode"));
-        View card = q("Карточка навигатора"); int[] at = new int[2]; card.getLocationOnScreen(at);
-        assertEquals(new Rect(at[0], at[1], at[0] + card.getWidth(), at[1] + card.getHeight()), f.options.getParcelable("android:activity.launchBounds"));
-        while (launched() != null);
-        tap("Приложения"); ctl.pause(); ctl.resume(); shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(1));
-        assertNull("окно не должно закрывать список", launched());
-        act.onBackPressed(); shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(1)); assertEquals("ru.yandex.yandexnavi", launched());
-        while (launched() != null);
-        ctl.pause(); ctl.stop(); ctl.start(); ctl.resume(); shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(1));
-        assertNull("после неудачи окно не открываем", launched());
+    /** Прошивка Teyes: свойства, окно навигатора и смена главного экрана. */
+    static class FakeSys extends Sys {
+        final java.util.Map<String, String> props = new java.util.HashMap<>(); final java.util.List<String> log = new java.util.ArrayList<>(); boolean vis, broken; ComponentName home;
+        @Override boolean system() { return true; }
+        @Override String prop(String k) { return props.getOrDefault(k, ""); }
+        @Override void prop(String k, String v) { props.put(k, v); }
+        @Override boolean hasPip() { return true; }
+        @Override void pipVisible(boolean on) { vis = on && !broken; }
+        @Override boolean pipVisible() { return vis; }
+        @Override void forceStop(Context c, String p) { log.add("stop " + p); }
+        @Override ComponentName stock(Context c) { return new ComponentName("com.android.launcher8", "x"); }
+        @Override void setHome(android.app.Activity a, ComponentName cn) { home = cn; }
     }
+    @After public void after() { Sys.get = new Sys(); }
 
-    /** Поддельный adbd: проверяет подпись присланным ключом, спрашивает разрешение и хранит параметры. */
-    static class FakeAdbd extends Thread {
-        final java.net.ServerSocket ss; final java.util.Map<String, String> set = new java.util.HashMap<>(); java.security.PublicKey known; int prompts; boolean deny; volatile Throwable err;
-        FakeAdbd() throws IOException { ss = new java.net.ServerSocket(0, 5, java.net.InetAddress.getByName("127.0.0.1")); setDaemon(true); start(); }
-        java.nio.ByteBuffer rd(DataInputStream i, int[] h) throws IOException { byte[] b = new byte[24]; i.readFully(b); java.nio.ByteBuffer x = java.nio.ByteBuffer.wrap(b).order(java.nio.ByteOrder.LITTLE_ENDIAN); for (int k = 0; k < 6; k++) h[k] = x.getInt(); byte[] d = new byte[h[3]]; i.readFully(d); int s = 0; for (byte q : d) s += q & 255; if (s != h[4] || h[5] != ~h[0]) throw new IOException("bad packet"); return java.nio.ByteBuffer.wrap(d).order(java.nio.ByteOrder.LITTLE_ENDIAN); }
-        void wr(OutputStream o, String c, int a, int b, byte[] d) throws IOException { java.nio.ByteBuffer x = java.nio.ByteBuffer.allocate(24 + d.length).order(java.nio.ByteOrder.LITTLE_ENDIAN); int cc = java.nio.ByteBuffer.wrap(c.getBytes()).order(java.nio.ByteOrder.LITTLE_ENDIAN).getInt(); x.putInt(cc).putInt(a).putInt(b).putInt(d.length).putInt(0).putInt(~cc).put(d); o.write(x.array()); }
-        static java.math.BigInteger le(java.nio.ByteBuffer b) { byte[] x = new byte[257]; for (int i = 256; i > 0; i--) x[i] = b.get(); return new java.math.BigInteger(x); }
-        @Override public void run() { while (true) try (java.net.Socket s = ss.accept()) { serve(s); } catch (EOFException e) { } catch (Throwable e) { err = e; } }
-        void serve(java.net.Socket s) throws Exception {
-            DataInputStream i = new DataInputStream(s.getInputStream()); OutputStream o = s.getOutputStream(); int[] h = new int[6]; byte[] tok = new byte[20]; new java.util.Random(7).nextBytes(tok);
-            rd(i, h); wr(o, "AUTH", 1, 0, tok);
-            byte[] sig = rd(i, h).array(); boolean ok = false;
-            if (known != null) { java.security.Signature v = java.security.Signature.getInstance("NONEwithRSA"); v.initVerify(known); byte[] di = new byte[35]; System.arraycopy(new byte[]{0x30,0x21,0x30,9,6,5,0x2b,0x0e,3,2,0x1a,5,0,4,0x14}, 0, di, 0, 15); System.arraycopy(tok, 0, di, 15, 20); v.update(di); ok = v.verify(sig); if (!ok) throw new Exception("bad signature"); }
-            if (!ok) { wr(o, "AUTH", 1, 0, tok); String pk = new String(rd(i, h).array()); if (h[1] != 3) throw new Exception("no key"); prompts++; if (deny) return;
-                java.nio.ByteBuffer k = java.nio.ByteBuffer.wrap(java.util.Base64.getDecoder().decode(pk.split(" ")[0])).order(java.nio.ByteOrder.LITTLE_ENDIAN); k.getInt(); k.getInt(); java.math.BigInteger n = le(k); le(k);
-                known = java.security.KeyFactory.getInstance("RSA").generatePublic(new java.security.spec.RSAPublicKeySpec(n, java.math.BigInteger.valueOf(k.getInt()))); }
-            wr(o, "CNXN", 0x01000000, 4096, "device::\0".getBytes());
-            while (true) { String c = new String(rd(i, h).array()).trim(); if (h[0] != 0x4e45504f) continue; int id = h[1]; wr(o, "OKAY", 9, id, new byte[0]); String[] w = c.split(" "); String r = "";
-                if (w[1].equals("put")) set.put(w[3], w[4]); else r = set.get(w[3]) + "\n";
-                if (!r.isEmpty()) { wr(o, "WRTE", 9, id, r.getBytes()); rd(i, h); } wr(o, "CLSE", 9, id, new byte[0]); }
+    /** Служба com.syu.ms: отвечает так же, как заглушки из framework.jar прошивки. */
+    static class FakeMs extends Binder {
+        final java.util.Map<Integer, IBinder> cb = new java.util.TreeMap<>(); final java.util.Map<Integer, Integer> now = new java.util.HashMap<>(); IBinder module7;
+        @Override protected boolean onTransact(int w, Parcel in, Parcel out, int fl) throws RemoteException {
+            if (module7 != null) { in.enforceInterface("com.syu.ipc.IRemoteToolkit"); int n = in.readInt(); if (w != 1 || n != 7) throw new RemoteException(); out.writeNoException(); out.writeStrongBinder(module7); return true; }
+            in.enforceInterface("com.syu.ipc.IRemoteModule"); IBinder b = in.readStrongBinder(); int code = in.readInt();
+            if (w == 3) { assertEquals(1, in.readInt()); cb.put(code, b); if (now.containsKey(code)) push(code, now.get(code)); } else if (w == 4) cb.remove(code); else throw new RemoteException();
+            out.writeNoException(); return true;
         }
+        void push(int code, int v) { now.put(code, v); IBinder b = cb.get(code); if (b == null) return; Parcel in = Parcel.obtain(), out = Parcel.obtain();
+            in.writeInterfaceToken("com.syu.ipc.IModuleCallback"); in.writeInt(code); in.writeIntArray(new int[]{v}); in.writeFloatArray(null); in.writeStringArray(null);
+            try { b.transact(1, in, out, 0); out.readException(); } catch (RemoteException e) { throw new RuntimeException(e); } }
+    }
+    FakeMs bus() {
+        FakeMs m = new FakeMs(), t = new FakeMs(); t.module7 = new FakeMs(); ((FakeMs) t.module7).now.put(1000, 2818400); m.now.put(114, 138);
+        shadowOf(app).setComponentNameAndServiceForBindServiceForIntent(new Intent("com.syu.ms.main").setPackage("com.syu.ms"), new ComponentName("com.syu.ms", "app.ModuleService"), m);
+        shadowOf(app).setComponentNameAndServiceForBindServiceForIntent(new Intent("com.syu.ms.toolkit").setPackage("com.syu.ms"), new ComponentName("com.syu.ms", "app.ToolkitService"), t);
+        return m;
+    }
+    void wait(int ms) { shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(ms)); settle(); }
+    Intent next() { Intent i = shadowOf(act).getNextStartedActivity(); return i != null ? i : shadowOf(app).getNextStartedActivity(); }
+
+    /** Карта встаёт ровно на карточку, прячется под списками и чужими приложениями и возвращается. */
+    @Test public void pip() throws Exception {
+        FakeSys f = new FakeSys(); Sys.get = f; f.props.put("sys.lsec.pip_rect", "822 126 1966 814"); f.props.put("persist.launcher.packagename", "ru.yandex.yandexnavi");
+        installAll(); music(); bus().now.put(4, 0); shadowOf(app).grantPermissions(Manifest.permission.ACCESS_FINE_LOCATION);
+        open(); wait(600);
+        assertEquals("ru.airat.vestahome", f.props.get("persist.lsec.launcher"));
+        Intent i = next(); assertEquals("ru.yandex.yandexnavi", i.getComponent().getPackageName()); assertTrue(i.getBooleanExtra("force_pip", false));
+        View card = q("Карточка навигатора"); int[] at = new int[2]; card.getLocationOnScreen(at);
+        assertEquals(at[0] + " " + at[1] + " " + (at[0] + card.getWidth()) + " " + (at[1] + card.getHeight()), f.props.get("sys.lsec.pip_rect"));
+        assertEquals("старое окно закрыто один раз", java.util.Arrays.asList("stop ru.yandex.yandexnavi"), f.log);
+        wait(2000); assertTrue(f.vis); assertNull("не открывать повторно", next());
+        fix(84); shot("0-home");
+        tap("Приложения"); assertFalse(f.vis); wait(1500); assertFalse("карта не лезет на список", f.vis); assertNull(next());
+        act.onBackPressed(); wait(600); assertTrue(f.vis); assertTrue(next().getBooleanExtra("force_pip", false));
+        tap("YouTube"); assertFalse(f.vis); assertEquals("com.google.android.youtube", next().getComponent().getPackageName());
+        ctl.pause(); ctl.stop(); ctl.start(); ctl.resume(); wait(600); assertTrue(f.vis); next();
+        tap("Навигация"); i = next(); assertFalse("на весь экран", i.hasExtra("force_pip")); ctl.pause(); ctl.resume(); wait(600); next();
+        assertEquals("место не менялось", 1, f.log.size());
+        tap("Настройки"); shot("4-settings"); tap("Вернуть штатную оболочку"); assertEquals("com.android.launcher8", f.home.getPackageName());
+        act.onBackPressed(); tap("Настройки"); tap("Навигатор на главном экране"); assertFalse(f.vis); act.onBackPressed(); wait(2000); assertFalse(f.vis); assertNull(next());
     }
 
-    @Test public void adb() throws Exception {
-        android.content.SharedPreferences p = app.getSharedPreferences("home", 0); NavWindow w = new NavWindow(app, p); FakeAdbd d = new FakeAdbd();
-        d.deny = true; try { w.enable(d.ss.getLocalPort()); fail(); } catch (Adb.Denied e) { }
-        d.deny = false; w.enable(d.ss.getLocalPort()); w.enable(d.ss.getLocalPort());
-        assertNull(d.err); assertEquals("ключ должен запомниться", 2, d.prompts);
-        assertEquals("1", d.set.get("enable_freeform_support")); assertEquals("1", d.set.get("force_resizable_activities"));
-        Settings.Global.putInt(app.getContentResolver(), "enable_freeform_support", 1);
-        assertTrue(w.needsReboot()); assertFalse(w.active());
-        Settings.Global.putInt(app.getContentResolver(), Settings.Global.BOOT_COUNT, 5); assertTrue(w.active());
-        int free; try (java.net.ServerSocket x = new java.net.ServerSocket(0)) { free = x.getLocalPort(); }
-        try { w.enable(free); fail(); } catch (Adb.Closed e) { }
-        // Формат ключа сверяем с настоящим adb.
-        String pem = new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get("/tmp/dl/k"))).replaceAll("-----[^-]+-----|\\s", "");
-        java.security.interfaces.RSAPrivateKey k = (java.security.interfaces.RSAPrivateKey) java.security.KeyFactory.getInstance("RSA").generatePrivate(new java.security.spec.PKCS8EncodedKeySpec(java.util.Base64.getDecoder().decode(pem)));
-        assertEquals(new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get("/tmp/dl/k.pub"))).split(" ")[0].trim(), Adb.publicKey(k));
+    @Test public void pipFails() throws Exception {
+        FakeSys f = new FakeSys(); Sys.get = f; f.broken = true; installAll(); shadowOf(app).grantPermissions(Manifest.permission.ACCESS_FINE_LOCATION); open(); wait(600); assertNotNull(next()); wait(4000); assertNotNull("одна повторная попытка", next()); assertNull(next());
+        q("Карта не открылась. Перезагрузите магнитолу и попробуйте ещё раз"); shot("11-map-failed");
     }
 
-    /** Кнопка в приложении: порт отладки закрыт, показываем понятную причину. */
-    @Test public void enableRefused() throws Exception {
-        installAll(); music(); open(); tap("Карта на этом месте"); tap("Включить карту");
-        for (int i = 0; i < 20 && byText(act.getWindow().getDecorView(), "Карта не включилась") == null; i++) settle();
-        q("Карта не включилась"); shot("12-enable-failed"); q("Попробовать ещё раз");
+    /** Свет фар переключает вид, напряжение показывается с поправкой, без данных стоят прочерки. */
+    @Test public void car() throws Exception {
+        SystemClock.setCurrentTimeMillis(java.sql.Timestamp.valueOf("2026-06-13 09:26:00").getTime());
+        FakeMs m = bus(); installAll(); music(); shadowOf(app).grantPermissions(Manifest.permission.ACCESS_FINE_LOCATION); open();
+        assertEquals("14,2", ((TextView) ((ViewGroup) q("Напряжение")).getChildAt(0)).getText().toString());
+        int day = ((TextView) q("км/ч")).getCurrentTextColor();
+        m.push(4, 1); wait(100); int night = ((TextView) q("км/ч")).getCurrentTextColor(); assertNotEquals("первое сообщение о свете действует сразу", day, night);
+        m.push(4, 0); wait(300); assertEquals("моргание не дёргает экран", night, ((TextView) q("км/ч")).getCurrentTextColor()); m.push(4, 1); wait(2000); assertEquals(night, ((TextView) q("км/ч")).getCurrentTextColor());
+        m.push(4, 0); wait(2000); assertEquals(day, ((TextView) q("км/ч")).getCurrentTextColor());
+        app.getSharedPreferences("home", 0).edit().putString("night", "off").commit(); m.push(4, 1); wait(2000); assertEquals("ручной выбор главнее", day, ((TextView) q("км/ч")).getCurrentTextColor());
+        for (int k = 0; k < 121; k++) { fix(60); shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(1)); }
+        assertEquals("2,0", ((TextView) ((ViewGroup) q("Путь за поездку")).getChildAt(0)).getText().toString());
+        assertEquals("0:02", ((TextView) ((ViewGroup) q("Время в пути")).getChildAt(0)).getText().toString());
+        tap("Напряжение"); q("Данные машины"); shot("12-bus"); assertTrue(m.cb.size() > 100);
+        tap("Закрыть"); tap("Путь за поездку"); tap("Начать заново"); assertEquals("0,0", ((TextView) ((ViewGroup) q("Путь за поездку")).getChildAt(0)).getText().toString());
+        ctl.pause(); ctl.stop(); ctl.destroy(); assertFalse(m.cb.containsKey(4));
+    }
+
+    @Test public void start() {
+        FakeSys f = new FakeSys(); Sys.get = f; android.app.Activity a = Robolectric.buildActivity(StartActivity.class).create().get();
+        assertEquals("ru.airat.vestahome.HomeActivity", f.home.getClassName()); assertTrue(a.isFinishing());
+        Sys.get = new Sys(); a = Robolectric.buildActivity(StartActivity.class).create().get();
+        assertEquals("ru.airat.vestahome.HomeActivity", shadowOf(a).getNextStartedActivity().getComponent().getClassName());
     }
 
     /** Прошивка показывает свою строку состояния высотой 64. */

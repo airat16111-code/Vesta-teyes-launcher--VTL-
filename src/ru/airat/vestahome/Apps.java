@@ -66,7 +66,7 @@ final class Apps {
             a.cn = new ComponentName(r.activityInfo.packageName, r.activityInfo.name);
             a.label = String.valueOf(r.loadLabel(pm)).trim();
             App o = old.get(a.id());
-            a.icon = o != null && o.icon.getWidth() == iconPx ? o.icon : render(r.loadIcon(pm), iconPx);
+            a.icon = o != null && o.icon.getWidth() == iconPx ? o.icon : render(icon(pm, r), iconPx);
             out.add(a);
         }
         final Collator col = Collator.getInstance(new Locale("ru"));
@@ -74,6 +74,19 @@ final class Apps {
             @Override public int compare(App a, App b) { return col.compare(a.label, b.label); }
         });
         return out;
+    }
+
+    /** У магнитолы плотность экрана 160, обычный запрос вернул бы мелкие размытые значки. */
+    private static Drawable icon(PackageManager pm, ResolveInfo r) {
+        try {
+            int id = r.getIconResource();
+            Drawable d = id == 0 ? null : pm.getResourcesForApplication(r.activityInfo.applicationInfo)
+                    .getDrawableForDensity(id, android.util.DisplayMetrics.DENSITY_XXHIGH, null);
+            if (d != null) return d;
+        } catch (PackageManager.NameNotFoundException | RuntimeException e) {
+            // берём обычный значок
+        }
+        return r.loadIcon(pm);
     }
 
     /** Все значки приводятся к одному скруглённому квадрату. */
@@ -150,16 +163,16 @@ final class Apps {
     }
 
     boolean launch(Intent i) {
-        return launch(i.addFlags(Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED), null);
+        if (onLaunch != null) onLaunch.run();
+        return start(i.addFlags(Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED));
     }
 
-    /** Вызывается перед каждым запуском другого приложения. */
+    /** Вызывается перед запуском другого приложения, кроме Навигатора на карточке. */
     Runnable onLaunch;
 
-    boolean launch(Intent i, android.os.Bundle options) {
-        if (options == null && onLaunch != null) onLaunch.run();
+    boolean start(Intent i) {
         try {
-            c.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), options);
+            c.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             return true;
         } catch (ActivityNotFoundException | SecurityException e) {
             return false;
