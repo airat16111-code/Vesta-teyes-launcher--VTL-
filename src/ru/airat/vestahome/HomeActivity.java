@@ -80,6 +80,7 @@ public class HomeActivity extends Activity implements Player.Listener, Gps.Liste
     private boolean hiddenOpen;     // плеер открыт за снимком главного экрана
     private TextView busText;
     private WheelKeys wheel;
+    private Trip ride;
     private Bitmap shownArt;
 
     private interface Pick { void on(Apps.App a); }
@@ -99,6 +100,8 @@ public class HomeActivity extends Activity implements Player.Listener, Gps.Liste
         wheel = new WheelKeys(this, new Runnable() { @Override public void run() { onCar(); } });
         car.wheel = wheel;
         car.start();
+        ride = new Trip(prefs, car, gps);
+        ride.start();
         phone = new Phone(this, this);
         phone.start();
         player.bind(playerPkg());
@@ -179,6 +182,7 @@ public class HomeActivity extends Activity implements Player.Listener, Gps.Liste
         unregisterReceiver(packages);
         unregisterReceiver(pipDied);
         wheel.watch(false);
+        ride.stop();
         car.stop();
         phone.stop();
         gps.stop();
@@ -767,12 +771,21 @@ public class HomeActivity extends Activity implements Player.Listener, Gps.Liste
     }
 
     private void showTrip() {
-        if (!gps.allowed()) { fixGps(); return; }
         LinearLayout l = sheet("Поездка");
-        note(l, "Путь и время в движении считаются по GPS. Новая поездка начинается сама после часа стоянки.");
-        rowItem(l, "Начать заново", null, new Runnable() {
-            @Override public void run() { gps.resetTrip(); closeOverlay(); onGps(); }
+        note(l, (car.hasEngine() ? "Время идёт, пока заведён мотор. " : "Обороты мотора неизвестны, поэтому время идёт только в движении. ")
+                + (car.mileage() > 0 ? "Путь сверяется с пробегом машины. " : "") + "Новая поездка начинается сама после часа стоянки.");
+        rowItem(l, "Начать заново", rideText(), new Runnable() {
+            @Override public void run() { ride.reset(); onGps(); showTrip(); }
         });
+        rowItem(l, "Спутники (GPS)", !gps.allowed() ? "Нужно разрешение" : gps.hasFix() ? "Работают" : "Нет сигнала", new Runnable() {
+            @Override public void run() {
+                if (gps.allowed()) apps.launch(new Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)); else fixGps();
+            }
+        });
+    }
+
+    private String rideText() {
+        return !ride.known() ? "Нет данных" : String.format(RU, "%.1f км, %d:%02d", ride.km(), ride.minutes() / 60, ride.minutes() % 60);
     }
 
     /** Что на самом деле присылает шина этой машины. По снимку экрана можно добавить нужный параметр. */
@@ -1363,9 +1376,9 @@ public class HomeActivity extends Activity implements Player.Listener, Gps.Liste
     @Override public void onGps() {
         if (speed == null) return;
         set(speed, car.canSpeed() < 0 ? "–" : String.valueOf(car.canSpeed()));
-        boolean any = gps.hasFix() || gps.km() > 0;
-        set(trip, any ? String.format(RU, gps.km() < 100 ? "%.1f" : "%.0f", gps.km()) : "–");
-        set(tripTime, any ? gps.minutes() / 60 + String.format(RU, ":%02d", gps.minutes() % 60) : "–");
+        boolean any = ride.known();
+        set(trip, any ? String.format(RU, ride.km() < 100 ? "%.1f" : "%.0f", ride.km()) : "–");
+        set(tripTime, any ? ride.minutes() / 60 + String.format(RU, ":%02d", ride.minutes() % 60) : "–");
     }
 
     private static void set(TextView v, String s) {
@@ -1562,8 +1575,8 @@ public class HomeActivity extends Activity implements Player.Listener, Gps.Liste
             rowItem(l, "Трек и повороты на главном экране", player.notifications() ? "Включены" : "Нужно разрешение", new Runnable() {
                 @Override public void run() { openMediaAccess(); }
             });
-        rowItem(l, "Путь и время поездки по GPS", gps.allowed() ? "Включены" : "Нужно разрешение", new Runnable() {
-            @Override public void run() { fixGps(); }
+        rowItem(l, "Путь и время поездки", rideText(), new Runnable() {
+            @Override public void run() { showTrip(); }
         });
         rowItem(l, "Данные машины", null, new Runnable() { @Override public void run() { showBus(); } });
         final android.content.ComponentName stock = Sys.get.system() ? Sys.get.stock(this) : null;

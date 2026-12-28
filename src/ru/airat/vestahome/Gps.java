@@ -11,21 +11,19 @@ import android.os.Bundle;
 import android.os.SystemClock;
 
 /**
- * Скорость по GPS, путь и время текущей поездки. Обычная сборка слушает GPS, только пока открыт главный экран;
- * системная слушает всегда, поэтому поездка считается и под другими приложениями.
+ * Скорость и место по спутникам. Обычная сборка слушает их, только пока открыт главный экран;
+ * системная слушает всегда, поэтому путь считается и под другими приложениями.
  */
 final class Gps implements LocationListener {
     interface Listener { void onGps(); }
 
-    private static final long STALE = 5000, NEW_TRIP = 3600_000L, SAVE_EVERY = 30_000;
+    private static final long STALE = 5000, SAVE_EVERY = 30_000;
 
     private final Context c;
     private final SharedPreferences p;
     private final Listener listener;
     private boolean running;
     private long lastAt, savedAt;
-    private double meters;
-    private long moving;     // мс в движении
 
     float speed;            // км/ч
     double lat, lon;
@@ -38,8 +36,6 @@ final class Gps implements LocationListener {
         lat = p.getFloat("lat", 0);
         lon = p.getFloat("lon", 0);
         known = p.contains("lat");
-        meters = p.getFloat("tripMeters", 0);
-        moving = p.getLong("tripMoving", 0);
     }
 
     boolean allowed() {
@@ -64,28 +60,7 @@ final class Gps implements LocationListener {
 
     private void save() {
         savedAt = SystemClock.elapsedRealtime();
-        if (known) p.edit().putFloat("lat", (float) lat).putFloat("lon", (float) lon)
-                .putFloat("tripMeters", (float) meters).putLong("tripMoving", moving).apply();
-    }
-
-    double km() { return meters / 1000; }
-    long minutes() { return moving / 60_000; }
-
-    void resetTrip() {
-        meters = 0;
-        moving = 0;
-        save();
-    }
-
-    /** Часы реальные, а не с момента включения: магнитола между поездками спит или перезагружается. */
-    private void trip(float kmh, long passed) {
-        if (kmh <= 0) return;
-        long wall = System.currentTimeMillis();
-        if (Math.abs(wall - p.getLong("tripAt", 0)) > NEW_TRIP) resetTrip();
-        if (Math.abs(wall - p.getLong("tripAt", 0)) > 10_000) p.edit().putLong("tripAt", wall).apply();
-        long ms = Math.min(passed, 3000);       // тоннель и пропажу спутников не дорисовываем
-        meters += kmh / 3.6 * ms / 1000;
-        moving += ms;
+        if (known) p.edit().putFloat("lat", (float) lat).putFloat("lon", (float) lon).apply();
     }
 
     private LocationManager manager() {
@@ -100,7 +75,6 @@ final class Gps implements LocationListener {
         float v = l.hasSpeed() ? l.getSpeed() * 3.6f : 0;
         speed = v < 3 ? 0 : v;      // дрожание GPS на месте
         long at = SystemClock.elapsedRealtime();
-        if (lastAt != 0) trip(speed, at - lastAt);
         lastAt = at;
         lat = l.getLatitude();
         lon = l.getLongitude();

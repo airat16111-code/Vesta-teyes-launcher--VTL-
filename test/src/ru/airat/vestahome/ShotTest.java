@@ -365,7 +365,7 @@ public class ShotTest {
         assertEquals("2,0", val("Путь за поездку"));
         assertEquals("0:02", val("Время в пути"));
         tap("Напряжение"); q("Данные машины"); shot("12-bus"); assertTrue(m.cb.size() > 100);
-        tap("Закрыть"); tap("Путь за поездку"); tap("Начать заново"); assertEquals("0,0", val("Путь за поездку"));
+        tap("Закрыть"); tap("Путь за поездку"); tap("Начать заново"); tap("Закрыть"); assertEquals("0,0", val("Путь за поездку"));
         ctl.pause(); ctl.stop(); ctl.destroy(); assertFalse(m.cb.containsKey(4));
     }
 
@@ -448,7 +448,10 @@ public class ShotTest {
         ctl.start(); ctl.resume(); wait(900); assertNull(mask("VestaCurtain")); assertFalse(spins());
         ((ShadowMediaSessionManager) shadowOf((MediaSessionManager) app.getSystemService(Context.MEDIA_SESSION_SERVICE))).clearControllers(); ctl.pause(); ctl.stop(); ctl.start(); ctl.resume(); settle(); while (next() != null) { }
         tap("Играть или пауза"); wait(7600); assertNotNull(next()); ctl.pause(); ctl.stop(); wait(6100); assertNotNull("вернулись и без ответа", next()); wait(3100); assertNull(mask("VestaCurtain")); ctl.start(); ctl.resume(); settle();
-        assertFalse("загрузка не вечная", spins());
+        wait(6500); assertFalse("загрузка не вечная", spins());
+        Player pl = org.robolectric.util.ReflectionHelpers.getField(act, "player"); assertTrue(pl.trace, pl.trace.contains("звука нет")); appear(PlaybackState.STATE_PLAYING); wait(300); assertTrue(pl.trace, pl.trace.contains("всё же играет"));
+        ((ShadowMediaSessionManager) shadowOf((MediaSessionManager) app.getSystemService(Context.MEDIA_SESSION_SERVICE))).clearControllers(); ctl.pause(); ctl.stop(); ctl.start(); ctl.resume(); settle(); while (next() != null) { }
+        org.robolectric.util.ReflectionHelpers.setField(pl, "refused", true); tap("Играть или пауза"); wait(1500); assertNull(next()); wait(700); assertNotNull("служба не пускает: открываем сразу", next());
     }
 
     /** Из двух экранов штатного Bluetooth нужна звонилка, даже если проигрыватель стоит первым или был выбран раньше. */
@@ -497,7 +500,7 @@ public class ShotTest {
         act.onBackPressed(); settle(); assertTrue(panel.cb.isEmpty()); tap("Напряжение"); w.media(new KeyEvent(KeyEvent.ACTION_DOWN, 88)); w.media(new KeyEvent(KeyEvent.ACTION_DOWN, 87)); assertEquals("плееру «вперёд»,   плееру «назад»", w.text());
     }
 
-    Bitmap under(int kind) { Bitmap b = Bitmap.createBitmap(2000, 1200, Bitmap.Config.ARGB_8888); Canvas g = new Canvas(b); g.drawColor(kind == 0 ? 0xFFFFFFFF : 0xFFF4F1EA); Paint p = new Paint(); p.setColor(kind == 0 ? 0xFFFFCC00 : 0xFFC8E0B0);
+    Bitmap under(int kind) { Bitmap b = Bitmap.createBitmap(2000, 1200, Bitmap.Config.ARGB_8888); Canvas g = new Canvas(b); /* так цвета видны сквозь точки маски: в 24/255 яркости */ g.drawColor(kind == 0 ? 0xFF181818 : 0xFF171716); Paint p = new Paint(); p.setColor(kind == 0 ? 0xFF181300 : 0xFF131511);
         if (kind == 0) g.drawRect(1200, 400, 1500, 700, p); else for (int x = 0; x < 2000; x += 300) g.drawRect(x, 0, x + 140, 1200, p); return b; }
 
     /** Загрузка держится, пока под ней белая заставка, и не пропадает от того, что лаунчер сам перезапустил Навигатор. */
@@ -506,6 +509,10 @@ public class ShotTest {
         installAll(); music(); bus(); open(); wait(600); assertEquals(1, f.log.size()); app.sendBroadcast(new Intent("com.lsec.pipdie")); settle(); assertNotNull("свой перезапуск", mask("VestaMask"));
         wait(12000); assertEquals("белая заставка закрыта", 0xFF18191B, ((ColorDrawable) mask("VestaMask").getBackground()).getColor());
         f.screen = under(1); wait(1000); assertEquals(0xFF18191B, ((ColorDrawable) mask("VestaMask").getBackground()).getColor()); wait(2500); assertEquals("карта открыта", 0x40000000, ((ColorDrawable) mask("VestaMask").getBackground()).getColor());
+        tap("Приложения"); act.onBackPressed(); f.screen = under(0); wait(600); { NavMask nm = org.robolectric.util.ReflectionHelpers.getField(act, "mask"); assertTrue(nm.covering()); View v = mask("VestaMask"); v.measure(View.MeasureSpec.makeMeasureSpec(1200, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(840, View.MeasureSpec.EXACTLY)); v.layout(0, 0, 1200, 840);
+            Bitmap b = Bitmap.createBitmap(1200, 840, Bitmap.Config.ARGB_8888); b.eraseColor(0); v.draw(new Canvas(b)); int see = 0; for (int x = 0; x < 1200; x++) for (int y = 0; y < 840; y++) if (b.getPixel(x, y) >>> 24 < 255) see++; assertEquals("точки для проверки", 240, see);
+            Bitmap w = Bitmap.createBitmap(1200, 840, Bitmap.Config.ARGB_8888); w.eraseColor(0xFFFFFFFF); new Canvas(w).drawBitmap(b, 0, 0, null); int d = 0; for (int x = 0; x < 1200; x++) for (int i = 0; i < 12; i++) { int c = w.getPixel(x, 840 * (2 * i + 1) / 24); if (x < 380) d = Math.max(d, Math.abs(Color.red(c) - 0x18) + Math.abs(Color.green(c) - 0x19) + Math.abs(Color.blue(c) - 0x1B)); } assertTrue("на белом точек не видно: " + d, d <= 5); }
+        f.screen = under(1); wait(3000);
         String own = f.props.get("sys.lsec.pip_rect"); while (next() != null) { }
         // Возврат на главный экран, пока строка состояния ещё на месте.
         ViewGroup content = (ViewGroup) ((ViewGroup) ((ViewGroup) act.findViewById(android.R.id.content)).getChildAt(0)).getChildAt(0);
@@ -515,6 +522,20 @@ public class ShotTest {
         // Музыка: карта остаётся на месте.
         int stops = f.log.size(); org.robolectric.util.ReflectionHelpers.callInstanceMethod(act, "openHidden"); assertNotNull(mask("VestaCurtain")); ctl.pause(); ctl.stop(); wait(2000); assertTrue("карта не спрятана", f.vis); while (next() != null) { }
         ctl.start(); ctl.resume(); wait(700); assertNull("пока снимок на экране, окно не трогаем", next()); wait(2000); assertNull(mask("VestaCurtain")); assertNull("Навигатор не запускали", next()); assertTrue(f.vis); assertEquals(stops, f.log.size());
+    }
+
+    /** Время идёт на заведённой машине, путь сверяется с пробегом, в настройках строка открывает поездку. */
+    @Test public void ride() throws Exception {
+        SystemClock.setCurrentTimeMillis(java.sql.Timestamp.valueOf("2026-06-13 09:26:00").getTime());
+        installAll(); bus(); can.now.put(1000, 2621491); open(); assertEquals("–", val("Время в пути"));
+        can.push(8, 20000); can.push(11, 0); for (int i = 0; i < 125; i++) { can.push(12, 830 + i % 3); shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(1)); }
+        settle(); assertEquals("стоим на заведённой", "0:02", val("Время в пути")); assertEquals("0,0", val("Путь за поездку"));
+        can.push(11, 6000); for (int i = 0; i < 180; i++) { can.push(12, 2000 + i % 3); if (i == 60) can.push(8, 20001); if (i == 120) can.push(8, 20002); if (i == 179) can.push(8, 20003); shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(1)); }
+        settle(); assertEquals("0:05", val("Время в пути")); assertEquals("3,0", val("Путь за поездку"));
+        can.push(8, 20008); can.push(12, 2001); wait(1100); assertEquals("пробег вернее", "7,0", val("Путь за поездку"));
+        can.push(11, 0); shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(75000)); settle(); String t = val("Время в пути"); assertEquals("адаптер молчит, мотор заглушён", "0:06", t); can.push(12, 0); shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(62000)); settle(); assertEquals(t, val("Время в пути"));
+        tap("Настройки"); tap("Путь и время поездки"); q("Поездка"); q("7,0 км, 0:06"); q("Нужно разрешение"); shot("25-ride"); tap("Начать заново"); q("0,0 км, 0:00"); tap("Закрыть"); assertEquals("0:00", val("Время в пути"));
+        can.push(11, 6000); can.push(12, 850); shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(55000)); settle(); assertNotEquals("0,0", val("Путь за поездку")); app.getSharedPreferences("home", 0).edit().putLong("tripAt", System.currentTimeMillis() - 3700000).commit(); can.push(11, 0); wait(1100); assertEquals("новая поездка после часа", "0,0", val("Путь за поездку"));
     }
 
     @Test public void sun() {

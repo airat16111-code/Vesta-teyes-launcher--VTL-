@@ -3,6 +3,7 @@ package ru.airat.vestahome;
 import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 
 import java.util.Map;
 import java.util.TreeMap;
@@ -98,6 +99,15 @@ final class Car implements Link.Sink {
     }
 
     int rpm() { return can(BOX_51, 12); }
+
+    private static final long SILENT = 60_000;
+    private long rpmAt;
+
+    boolean hasEngine() { return (canId & 0xFFFF) == BOX_51 && canInts.containsKey(12); }
+
+    /** Мотор заведён. На холостых обороты всё время чуть меняются; если они замерли, адаптер замолчал вместе с зажиганием. */
+    boolean engineOn() { return rpm() > 0 && SystemClock.elapsedRealtime() - rpmAt < SILENT; }
+
     /** Скорость с CAN, км/ч: на стоянке 0, -1 если адаптер её не присылает. */
     int canSpeed() {
         Integer v = can.module != null && (canId & 0xFFFF) == BOX_51 ? canInts.get(11) : null;
@@ -123,6 +133,7 @@ final class Car implements Link.Sink {
         if (wheel != null) wheel.raw(from == main ? "магнитола" : "CAN", code, value);
         if (from == can && ints != null && ints.length > 0) {
             if (code == CAN_ID) canFound(ints[0]); else canInts.put(code, ints[0]);
+            if (code == 12) rpmAt = SystemClock.elapsedRealtime();
         }
         if (from == main && ints != null && ints.length > 0) {
             if (code == VOLTS) volts = ints[0];

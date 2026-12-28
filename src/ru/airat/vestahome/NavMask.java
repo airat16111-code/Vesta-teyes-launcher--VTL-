@@ -31,14 +31,16 @@ final class NavMask {
 
     NavMask(Context c) {
         this.c = c.getApplicationContext();
-        hole.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.CLEAR));
+        hole.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.SRC));
     }
 
     /**
-     * Пока карта закрыта загрузкой, в маске есть отверстия в одну точку экрана. Глазу они не видны,
-     * а на снимке экрана по ним понятно, что под маской: белая заставка Навигатора или уже карта.
+     * Пока карта закрыта загрузкой, маска в отдельных точках чуть прозрачна: ровно настолько, что белое под ней
+     * выглядит как сама маска, а тёмное ещё темнее. Глазу точки не видны, а на снимке экрана по ним понятно,
+     * что под маской: заставка Навигатора или уже карта.
      */
-    private static final int COLS = 10, ROWS = 6;
+    private static final int COLS = 20, ROWS = 12;
+    private int light;      // как на снимке выглядит белое под такой точкой
     private final Paint hole = new Paint();
 
     private static int spotX(int w, int i) { return w * (2 * (i % COLS) + 1) / (2 * COLS); }
@@ -56,20 +58,19 @@ final class NavMask {
         if (b == null || b.getWidth() < at.right || b.getHeight() < at.bottom) return -1;
         int[] c = new int[COLS * ROWS];
         for (int i = 0; i < c.length; i++) c[i] = b.getPixel(at.left + spotX(at.width(), i), at.top + spotY(at.height(), i));
-        return drawn(c) ? 1 : 0;
+        return drawn(c, light) ? 1 : 0;
     }
 
-    /** Заставка почти вся белая или одного цвета, на карте цветов много. */
-    static boolean drawn(int[] c) {
+    /** Заставка больше чем наполовину белая или почти вся одного цвета, на карте цветов много. */
+    static boolean drawn(int[] c, int light) {
         int white = 0, most = 0;
         for (int a : c) {
-            if (Color.red(a) >= 250 && Color.green(a) >= 250 && Color.blue(a) >= 250) white++;
+            if (Math.min(Color.red(a), Math.min(Color.green(a), Color.blue(a))) >= light) white++;
             int same = 0;
-            for (int b : c)
-                if (Math.abs(Color.red(a) - Color.red(b)) + Math.abs(Color.green(a) - Color.green(b)) + Math.abs(Color.blue(a) - Color.blue(b)) < 10) same++;
+            for (int b : c) if (a == b) same++;
             most = Math.max(most, same);
         }
-        return white * 2 < c.length && most < c.length * 0.9f;
+        return white * 2 < c.length && most < c.length * 0.85f;
     }
 
     boolean shown() { return view != null; }
@@ -93,6 +94,8 @@ final class NavMask {
         };
         loader = new Loader(ui, "Загружаю карту", 44, 6);
         v.addView(loader, new FrameLayout.LayoutParams(r.width(), r.height()));
+        light = Math.min(Color.red(ui.panel), Math.min(Color.green(ui.panel), Color.blue(ui.panel)));
+        hole.setColor(Color.argb(255 - light, 0, 0, 0));
         color = cover ? ui.panel : Color.TRANSPARENT;
         v.setBackgroundColor(color);
         WindowManager.LayoutParams p = new WindowManager.LayoutParams(r.width(), r.height(), r.left, r.top,
