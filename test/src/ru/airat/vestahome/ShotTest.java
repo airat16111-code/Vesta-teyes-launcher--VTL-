@@ -159,7 +159,10 @@ public class ShotTest {
         shot("3-home-night");
         app.getSharedPreferences("home", 0).edit().putString("night", "off").commit();
         shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(2)); settle();
-        tap("Карточка навигатора"); assertEquals("ru.yandex.yandexnavi", launched());
+        { View card = q("Карточка навигатора"); int[] c = new int[2]; card.getLocationOnScreen(c); int w = card.getWidth(), hh = card.getHeight(); assertNull(byText(card, "Открыть"));
+            for (int[] at : new int[][]{{w / 2, hh / 3}, {20, hh / 2}, {w - 10, 10}, {w / 2, hh - 5}, {w / 2, hh + 8}, {w / 2, -8}, {w + 8, hh / 2}, {-8, 300}}) { poke(c[0] + at[0], c[1] + at[1], 0); assertNull("область карты ничего не открывает", launched()); }
+            assertFalse(card.isLongClickable()); }
+        tap("Навигация"); assertEquals("ru.yandex.yandexnavi", launched());
         assertNull(byText(act.getWindow().getDecorView(), "CarLink")); tap("Android Auto/Car Play"); assertEquals("com.syu.carlink", launched());
         tap("Настройки"); shot("4-settings-plain"); tap("Настройки Teyes"); assertEquals("com.syu.settings", launched());
         tap("Главный экран по умолчанию"); assertEquals(Settings.ACTION_HOME_SETTINGS, launched());
@@ -218,7 +221,7 @@ public class ShotTest {
         final java.util.Map<Integer, IBinder> cb = new java.util.TreeMap<>(); final java.util.Map<Integer, Integer> now = new java.util.HashMap<>(); java.util.Map<Integer, IBinder> modules; final java.util.List<String> cmds = new java.util.ArrayList<>();
         @Override protected boolean onTransact(int w, Parcel in, Parcel out, int fl) throws RemoteException {
             if (modules != null) { in.enforceInterface("com.syu.ipc.IRemoteToolkit"); int n = in.readInt(); if (w != 1 || !modules.containsKey(n)) throw new RemoteException(); out.writeNoException(); out.writeStrongBinder(modules.get(n)); return true; }
-            in.enforceInterface("com.syu.ipc.IRemoteModule"); if (w == 1) { int c = in.readInt(); in.createIntArray(); in.createFloatArray(); String[] a = in.createStringArray(); cmds.add(c + (a == null ? "" : " " + a[0])); return true; } IBinder b = in.readStrongBinder(); int code = in.readInt();
+            in.enforceInterface("com.syu.ipc.IRemoteModule"); if (w == 1) { int c = in.readInt(); int[] n = in.createIntArray(); in.createFloatArray(); String[] a = in.createStringArray(); cmds.add(c + (n == null ? "" : " [" + n[0] + "]") + (a == null ? "" : " " + a[0])); return true; } IBinder b = in.readStrongBinder(); int code = in.readInt();
             if (w == 3) { assertEquals(1, in.readInt()); cb.put(code, b); if (now.containsKey(code)) push(code, now.get(code)); } else if (w == 4) cb.remove(code); else throw new RemoteException();
             out.writeNoException(); return true;
         }
@@ -289,6 +292,38 @@ public class ShotTest {
         assertEquals("84950000000", Phone.clean("8 (495) 000-00-00")); assertEquals("+4915112345678", Phone.clean("+49 151 12345678")); assertEquals("112", Phone.clean("112"));
     }
 
+    /** Имя из книги телефона одно и то же в звонке и в журнале; микрофон и перевод звонка показывают то, что ответил модуль. */
+    @Test public void callNames() throws Exception {
+        FakeSys f = new FakeSys(); Sys.get = f; ShadowSettings.setCanDrawOverlays(true); installAll(); bus(); open(); phone(); assertTrue("книга нужна для имён", bt.cmds.contains("26"));
+        assertEquals("Позвонить: +79170000004", line(0));
+        bt.push(9, 4); bt.push(8, null, "+79170000004"); wait(400); assertTrue(q("Завершить").isShown()); assertFalse("до разговора не нужны", q("Выключить микрофон").isShown());
+        bt.push(22, null, "Сергей Гараж/M", "8 917 000-00-04"); wait(2100); assertTrue("имя пришло во время звонка", shown("Сергей Гараж"));
+        bt.push(18, 1); bt.push(9, 5); wait(1100); assertFalse(q("Ответить").isShown()); bt.cmds.clear(); shot("27-talk");
+        tap("Выключить микрофон"); assertEquals("42", bt.cmds.get(0)); q("Выключить микрофон"); bt.push(42, 1); settle(); q("Включить микрофон"); assertTrue(((TextView) act.getWindow().getDecorView().findViewWithTag("callState")).getText().toString().startsWith("Микрофон выкл.")); shot("28-mic"); tap("Включить микрофон"); bt.push(42, 0);
+        tap("Перевести на телефон"); assertEquals("14 [2]", bt.cmds.get(2)); bt.push(18, 0); settle(); q("Вернуть на магнитолу"); tap("Вернуть на магнитолу"); bt.push(18, 1); settle(); q("Перевести на телефон");
+        ctl.pause(); ctl.stop(); wait(500); View b = mask("VestaCall"); assertNotNull(byText(b, "Сергей Гараж")); byText(b, "Выключить микрофон").performClick(); assertEquals("42", bt.cmds.get(4)); bt.push(42, 1); settle(); assertNotNull(byText(b, "Включить микрофон"));
+        WindowManager.LayoutParams p = (WindowManager.LayoutParams) b.getLayoutParams(); b.measure(View.MeasureSpec.makeMeasureSpec(p.width, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(p.height, View.MeasureSpec.EXACTLY)); b.layout(0, 0, p.width, p.height); Bitmap m = Bitmap.createBitmap(p.width, p.height, Bitmap.Config.ARGB_8888); b.draw(new Canvas(m)); try (FileOutputStream o = new FileOutputStream(OUT + "/29-bar-talk.png")) { m.compress(Bitmap.CompressFormat.PNG, 100, o); }
+        ctl.start(); ctl.resume(); bt.push(42, 0); bt.push(9, 2); wait(400); assertEquals("Позвонить: Сергей Гараж", line(0)); assertEquals("и прежние записи", "Позвонить: Сергей Гараж", line(1));
+        bt.push(9, 4); bt.push(8, null, "+79170000001", "+79170000004"); wait(400); assertTrue("на второй линии", shown("Сергей Гараж")); bt.push(9, 2); wait(300);
+        ctl.pause(); ctl.stop(); ctl.destroy(); bus(); open(); bt.push(7, null, "1", "Galaxy S23"); bt.push(9, 2); bt.push(9, 4); bt.push(8, null, "89170000004"); wait(400); assertTrue("книга помнится", shown("Сергей Гараж"));
+    }
+
+    java.util.List<String> order() { java.util.List<String> o = new java.util.ArrayList<>(); Strip s = org.robolectric.util.ReflectionHelpers.getField(act, "strip"); java.util.List<View> v = new java.util.ArrayList<>(); for (int i = 0; i < s.getChildCount(); i++) if (s.getChildAt(i).isShown() && s.getChildAt(i).getWidth() > 0) v.add(s.getChildAt(i)); v.sort((a, b) -> a.getLeft() - b.getLeft()); for (View x : v) o.add(x.getContentDescription().toString()); return o; }
+
+    /** Состав, порядок и вид верхней строки выбираются в настройках и переживают перезапуск. */
+    @Test public void strip() throws Exception {
+        installAll(); music(); bus(); can.now.put(1000, 2621491); open(); can.push(45, 92); can.push(6, 38); can.push(12, 2100); can.push(11, 5400); can.push(8, 12345); phone();
+        assertEquals("[Скорость, Напряжение, Путь за поездку, Время в пути, Температура двигателя, Топливо, Обороты, Дата]", order().toString());
+        tap("Настройки"); tap("Верхняя строка"); shot("30-strip"); assertEquals("ничего не потеряно", "", ((Strip) org.robolectric.util.ReflectionHelpers.getField(act, "sample")).lost);
+        tap("Убрать: Напряжение"); q("Показать: Напряжение"); tap("Показать: Часы"); tap("Показать: Пробег"); tap("Вид: Топливо"); tap("Вид: Скорость"); for (int i = 0; i < 4; i++) tap("Левее: Топливо"); tap("Вид: Дата"); shot("31-strip-set");
+        act.onBackPressed(); settle(); shot("32-strip-home"); assertEquals("[Скорость, Топливо, Путь за поездку, Время в пути, Температура двигателя, Обороты, Пробег, Часы, Дата]", order().toString());
+        assertEquals("только шкала", "", val("Топливо")); assertTrue(val("Часы").matches("\\d\\d:\\d\\d")); assertFalse(val("Дата"), val("Дата").contains(","));
+        ctl.pause(); ctl.stop(); ctl.destroy(); bus(); can.now.put(1000, 2621491); open(); assertEquals("Топливо", Strip.load(app.getSharedPreferences("home", 0)).get(1).name());
+        hold("Скорость"); q("Верхняя строка"); can.push(45, 92); can.push(6, 38); can.push(12, 2100); can.push(11, 5400); can.push(8, 12345); for (String n : new String[]{"Напряжение"}) { if (byText(act.getWindow().getDecorView(), "Показать: " + n) != null) tap("Показать: " + n); }
+        for (String n : new String[]{"Напряжение", "Обороты"}) tap("Вид: " + n); settle(); shot("33-strip-full"); Strip s = org.robolectric.util.ReflectionHelpers.getField(act, "sample"); assertFalse("честно пишем, что не влезло", s.lost.isEmpty()); assertNotNull(find(act.getWindow().getDecorView(), Strip.class));
+        tap("Вернуть обычный вид строки"); act.onBackPressed(); settle(); q("Напряжение"); assertNull(byText(act.getWindow().getDecorView(), "Часы"));
+    }
+
     /** Карточка показывает только выбранный плеер, кнопки занимают её низ целиком. */
     @Test public void playerCard() throws Exception {
         installAll(); music(); app.getSharedPreferences("home", 0).edit().remove("slot_music").commit(); open();
@@ -312,6 +347,8 @@ public class ShotTest {
     void wait(int ms) { shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(ms)); settle(); }
     Intent next() { Intent i = shadowOf(act).getNextStartedActivity(); return i != null ? i : shadowOf(app).getNextStartedActivity(); }
 
+    String policy() { return android.provider.Settings.Global.getString(app.getContentResolver(), "policy_control"); }
+
     /** Карта встаёт ровно на карточку, прячется под списками и чужими приложениями и возвращается. */
     @Test public void pip() throws Exception {
         FakeSys f = new FakeSys(); Sys.get = f; f.props.put("sys.lsec.pip_rect", "822 126 1966 814"); f.props.put("persist.launcher.packagename", "ru.yandex.yandexnavi");
@@ -326,9 +363,10 @@ public class ShotTest {
         phone(); fix(84); shot("0-home");
         tap("Приложения"); assertFalse(f.vis); wait(1500); assertFalse("карта не лезет на список", f.vis); assertNull(next());
         act.onBackPressed(); wait(600); assertTrue(f.vis); assertTrue(next().getBooleanExtra("force_pip", false));
+        assertEquals("в окне без отступа", "immersive.status=ru.yandex.yandexnavi", policy());
         tap("YouTube"); assertFalse(f.vis); assertEquals("com.google.android.youtube", next().getComponent().getPackageName());
         ctl.pause(); ctl.stop(); ctl.start(); ctl.resume(); wait(600); assertTrue(f.vis); next();
-        tap("Навигация"); i = next(); assertFalse("на весь экран", i.hasExtra("force_pip")); ctl.pause(); ctl.resume(); wait(600); next();
+        assertEquals("immersive.status=ru.yandex.yandexnavi", policy()); tap("Навигация"); assertNull("на весь экран обычный вид", policy()); i = next(); assertFalse("на весь экран", i.hasExtra("force_pip")); ctl.pause(); ctl.resume(); wait(600); next();
         assertEquals("место не менялось", 1, f.log.size());
         tap("Настройки"); shot("4-settings"); tap("Вернуть штатную оболочку"); assertEquals("com.android.launcher8", f.home.getPackageName());
         act.onBackPressed(); tap("Настройки"); tap("Навигатор на главном экране"); assertFalse(f.vis); act.onBackPressed(); wait(2000); assertFalse(f.vis); assertNull(next());
@@ -339,6 +377,7 @@ public class ShotTest {
         FakeSys f = new FakeSys(); Sys.get = f; String was = "822 126 1966 814"; f.props.put("sys.lsec.pip_rect", was); f.props.put("persist.launcher.packagename", "ru.yandex.yandexnavi");
         installAll(); music(); bus(); open(); wait(600); String own = f.props.get("sys.lsec.pip_rect"); assertNotEquals(was, own); f.log.clear();
         f.top = new ComponentName("com.google.android.youtube", "x"); ctl.pause(); ctl.stop(); wait(3000); assertEquals("приложение окно не закрывает", 0, f.log.size());
+        assertNull("в чужом приложении", policy());
         f.top = new ComponentName("com.android.launcher8", "x"); wait(1100); assertEquals(java.util.Arrays.asList("stop ru.yandex.yandexnavi"), f.log); assertEquals(was, f.props.get("sys.lsec.pip_rect")); assertFalse(f.vis);
         wait(3000); assertEquals("закрыто один раз", 1, f.log.size());
         ctl.start(); ctl.resume(); wait(600); assertTrue("карта вернулась", f.vis); assertEquals(own, f.props.get("sys.lsec.pip_rect")); f.log.clear();
@@ -536,6 +575,16 @@ public class ShotTest {
         can.push(11, 0); shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(75000)); settle(); String t = val("Время в пути"); assertEquals("адаптер молчит, мотор заглушён", "0:06", t); can.push(12, 0); shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(62000)); settle(); assertEquals(t, val("Время в пути"));
         tap("Настройки"); tap("Путь и время поездки"); q("Поездка"); q("7,0 км, 0:06"); q("Нужно разрешение"); shot("25-ride"); tap("Начать заново"); q("0,0 км, 0:00"); tap("Закрыть"); assertEquals("0:00", val("Время в пути"));
         can.push(11, 6000); can.push(12, 850); shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(55000)); settle(); assertNotEquals("0,0", val("Путь за поездку")); app.getSharedPreferences("home", 0).edit().putLong("tripAt", System.currentTimeMillis() - 3700000).commit(); can.push(11, 0); wait(1100); assertEquals("новая поездка после часа", "0,0", val("Путь за поездку"));
+    }
+
+    /** Телефон на каждый из трёх запросов отдаёт весь журнал: звонок остаётся один, повторные звонки не пропадают. */
+    @Test public void repeats() throws Exception {
+        String a = ago(10), b = ago(12), c = ago(90);
+        app.getSharedPreferences("calls", 0).edit().putString("owner", "Galaxy S23").putString("list", "1\t1000\t+79170000001\tМама\n1\t1000\t89170000001\tМама\n").commit();
+        installAll(); bus(); open(); bt.push(7, null, "1", "Galaxy S23"); bt.push(9, 2); settle(); Phone ph = org.robolectric.util.ReflectionHelpers.getField(act, "phone"); assertEquals("повторы из прежней версии", 1, ph.calls.size()); wait(3100);
+        for (int i = 0; i < 3; i++) { assertEquals(i + 1, bt.cmds.size()); entry(2, "Мама", i == 1 ? "89170000001" : "+79170000001", a); entry(2, "Мама", "+79170000001", b); entry(3, "Шиномонтаж", "89170000003", a); entry(1, "Мама", "+79170000001", c); entry(1, "", "84950000000", ""); bt.push(29, 3); wait(600); }
+        wait(6100); assertEquals(5, ph.calls.size()); assertTrue(line(0), !line(0).equals(line(1)) && !line(1).equals(line(2))); shot("26-repeats");
+        assertEquals("после перезапуска", 5, app.getSharedPreferences("calls", 0).getString("list", "").split("\n").length);
     }
 
     @Test public void sun() {

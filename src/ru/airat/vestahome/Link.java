@@ -133,13 +133,15 @@ final class Link extends Binder implements ServiceConnection {
     }
 
     /** Команда модулю. false, если служба не подключена. */
-    boolean cmd(int code, String... strs) {
+    boolean cmd(int code, String... strs) { return cmd(code, null, strs); }
+
+    boolean cmd(int code, int[] ints, String... strs) {
         if (module == null) return false;
         Parcel in = Parcel.obtain();
         try {
             in.writeInterfaceToken(MODULE);
             in.writeInt(code);
-            in.writeIntArray(null);
+            in.writeIntArray(ints);
             in.writeFloatArray(null);
             in.writeStringArray(strs.length == 0 ? null : strs);
             return module.transact(1, in, null, FLAG_ONEWAY);

@@ -5,6 +5,8 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Rect;
 import android.os.SystemClock;
+import android.provider.Settings;
+import android.util.Log;
 
 /**
  * Живой Навигатор на карточке, тем же способом, что и у штатной оболочки Teyes: прошивка держит
@@ -13,7 +15,7 @@ import android.os.SystemClock;
  */
 final class NavWindow {
     private static final String PKG = "persist.launcher.packagename", RECT = "sys.lsec.pip_rect",
-            EMBEDDED = "persist.launcher.embedded_window";
+            EMBEDDED = "persist.launcher.embedded_window", POLICY = "policy_control";
 
     /** Сколько ждать известия о закрытии Навигатора, который мы закрыли сами. */
     private static final long DEATH = 4000;
@@ -59,6 +61,7 @@ final class NavWindow {
         String rect = text(r);
         boolean same = pkg.equals(oldPkg) && rect.equals(oldRect);
         ours = true;
+        noBar(pkg);
         if (same && visible()) return true;
         // Чьё место было до нас: его вернём, когда откроется другая оболочка.
         if (!oldRect.isEmpty() && !oldRect.equals(p.getString("ownRect", ""))) p.edit().putString("stockRect", oldRect).apply();
@@ -87,6 +90,42 @@ final class NavWindow {
     boolean ours() { return ours; }
 
     /**
+     * Окно стоит выше нижнего края строки состояния, поэтому Android велит Навигатору отступить под неё, хотя её не видно.
+     * Настройка policy_control отменяет отступ для одной программы. Она нужна только в окне: на весь экран всё как обычно.
+     */
+    private void noBar(String pkg) {
+        String now = global(), mine = "immersive.status=" + pkg;
+        if (now.equals(p.getString("ownPolicy", "")) && now.contains(pkg)) return;
+        away();
+        now = global();
+        if (now.contains("immersive.")) return;        // кто-то уже настроил по-своему
+        if (!now.isEmpty()) mine = now + ":" + mine;
+        p.edit().putString("stockPolicy", now).putString("ownPolicy", mine).apply();
+        global(mine);
+    }
+
+    /** Навигатор больше не в окне: возвращаем настройку, какой она была. */
+    void away() {
+        String own = p.getString("ownPolicy", "");
+        if (own.isEmpty()) return;
+        if (global().equals(own)) global(p.getString("stockPolicy", ""));
+        p.edit().remove("ownPolicy").remove("stockPolicy").apply();
+    }
+
+    private String global() {
+        String s = Settings.Global.getString(c.getContentResolver(), POLICY);
+        return s == null || s.equals("null") ? "" : s;
+    }
+
+    private void global(String v) {
+        try {
+            Settings.Global.putString(c.getContentResolver(), POLICY, v.isEmpty() ? null : v);
+        } catch (RuntimeException e) {
+            Log.w("Vesta", POLICY, e);
+        }
+    }
+
+    /**
      * Открывается другая оболочка. Прошивка не меняет размер уже созданного окна, поэтому Навигатор надо закрыть
      * совсем: тогда другая оболочка откроет его заново на своём месте.
      */
@@ -94,6 +133,7 @@ final class NavWindow {
         if (!ours) return;
         ours = false;
         hide();
+        away();
         Sys s = Sys.get;
         if (s.prop(RECT).equals(p.getString("ownRect", ""))) s.prop(RECT, p.getString("stockRect", ""));
         String pkg = s.prop(PKG);
@@ -105,6 +145,7 @@ final class NavWindow {
 
     boolean full(Apps apps, Apps.App a) {
         shown = false;
+        away();
         return apps.start(intent(a));
     }
 

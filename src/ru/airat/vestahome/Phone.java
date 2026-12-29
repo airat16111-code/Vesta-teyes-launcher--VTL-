@@ -8,6 +8,7 @@ import android.database.Cursor;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.CallLog;
+import android.provider.ContactsContract;
 
 import java.text.ParseException;
 import java.text.SimpleDateFormat;
@@ -39,12 +40,14 @@ final class Phone implements Link.Sink {
             this.type = type;
             this.at = at;
         }
+        /** Один и тот же звонок: два звонка с одним номером в одну секунду начаться не могут. Без времени судить нельзя. */
+        boolean same(Call x) { return at > 0 && at == x.at && key(number).equals(key(x.number)); }
         String title() { return name.length() > 0 ? name : number; }
     }
 
     private static final int BT_MODULE = 2;
-    private static final int DIAL = 7, ANSWER = 9, HANG = 10, LISTS = 35, DOWNLOAD_BOOK = 26;
-    private static final int NAME = 7, NUMBER = 8, STATE = 9, BOOK = 22, SYNC = 29, ENTRY = 35;
+    private static final int DIAL = 7, ANSWER = 9, HANG = 10, VOICE = 14, DOWNLOAD_BOOK = 26, LISTS = 35, MIC = 42;
+    private static final int NAME = 7, NUMBER = 8, STATE = 9, BOOK = 22, SYNC = 29, ENTRY = 35, IN_CAR = 18, MIC_OFF = 42;
     private static final int LINKED = 2, DIALING = 3, RINGING = 4, PAIR = 6;
     private static final long FIRST = 3000, NO_ANSWER = 12000, QUIET = 6000, AFTER_CALL = 5000, WITH_BOOK = 20000;
     private static final int MAX = 100;
@@ -60,21 +63,27 @@ final class Phone implements Link.Sink {
     String device = "";
     private String number = "", dialed = "";
     private int state = -1, sync;
-    private boolean outgoing, answered;
+    private boolean outgoing, answered, micOff, inCar, moved;
     private long callAt, talkAt;
 
     private int step = -1;      // какой из трёх списков скачивается, 3: телефонная книга
     private final List<Call> fresh = new ArrayList<>();
-    private final Map<String, String> book = new HashMap<>();
+    private int before;         // сколько записей пришло в предыдущих списках
+    private final Map<String, String> book = new HashMap<>();       // от самого телефона
+    private Map<String, String> people = new HashMap<>();           // контакты Android: туда их кладёт штатная звонилка
+    private boolean askedBook, bookChanged;
 
     Phone(Context c, Listener l) {
         this.c = c;
         this.listener = l;
         p = c.getSharedPreferences("calls", Context.MODE_PRIVATE);
-        bt = new Link(c, "com.syu.ms.toolkit", BT_MODULE, this, new int[]{NAME, NUMBER, STATE, BOOK, SYNC, ENTRY});
+        bt = new Link(c, "com.syu.ms.toolkit", BT_MODULE, this, new int[]{NAME, NUMBER, STATE, BOOK, SYNC, ENTRY, IN_CAR, MIC_OFF});
     }
 
-    void start() { bt.bind(); }
+    void start() {
+        bt.bind();
+        readPeople();
+    }
 
     void stop() {
         bt.unbind();
@@ -107,6 +116,14 @@ final class Phone implements Link.Sink {
     void hang() { bt.cmd(HANG); }
     void answer() { bt.cmd(ANSWER); }
 
+    boolean talking() { return inCall() && talkAt != 0; }
+    /** Состояние присылает сам модуль, поэтому кнопка не покажет того, чего не произошло. */
+    boolean micOff() { return micOff; }
+    void switchMic() { bt.cmd(MIC); }
+    /** Разговор переведён в сам телефон. */
+    boolean onHandset() { return moved; }
+    void switchVoice() { bt.cmd(VOICE, new int[]{2}); }
+
     /** Часть модулей теряет «+», поэтому российские номера набираются через 8, остальные как есть. */
     static String clean(String s) {
         StringBuilder b = new StringBuilder();
@@ -127,6 +144,7 @@ final class Phone implements Link.Sink {
     private String nameOf(String number) {
         String k = key(number);
         String s = book.get(k);
+        if (s == null) s = people.get(k);
         if (s != null) return s;
         for (Call x : calls) if (x.name.length() > 0 && key(x.number).equals(k)) return x.name;
         return "";
@@ -145,8 +163,13 @@ final class Phone implements Link.Sink {
                 break;
             case BOOK:
                 int k = strs == null ? 0 : strs.length;
-                if (k >= 2 && text(strs[k - 1]).length() > 0 && text(strs[k - 2]).length() > 0) book.put(key(strs[k - 1]), text(strs[k - 2]));
+                if (k >= 2) learn(strs[k - 1], strs[k - 2]);
                 return;
+            case MIC_OFF: micOff = v == 1; break;
+            case IN_CAR:
+                if (v == 1) moved = false; else if (inCar && talking()) moved = true;
+                inCar = v == 1;
+                break;
             case SYNC:
                 sync = v;
                 // 4: запись пришла; любое другое значение после запроса значит, что список закончился.
@@ -169,8 +192,10 @@ final class Phone implements Link.Sink {
             outgoing = answered = false;
             talkAt = 0;
             number = "";
+            moved = false;
             h.removeCallbacks(first);
             stopLoading();
+            readPeople();
         }
         if (now == DIALING) outgoing = true;
         if (inCall() && now != DIALING && now != RINGING && talkAt == 0) {
@@ -190,7 +215,7 @@ final class Phone implements Link.Sink {
         if (now < LINKED) {
             h.removeCallbacks(first);
             stopLoading();
-            book.clear();
+            askedBook = false;
         }
     }
 
@@ -200,10 +225,84 @@ final class Phone implements Link.Sink {
         device = name;
         if (!name.equals(p.getString("owner", ""))) {
             calls = new ArrayList<>();
+            book.clear();
             p.edit().clear().putString("owner", name).apply();
         } else if (calls.isEmpty()) {
             calls = load();
+            for (String s : p.getString("book", "").split("\n")) {
+                String[] f = s.split("\t", -1);
+                if (f.length == 2 && !book.containsKey(f[0])) book.put(f[0], f[1]);
+            }
         }
+    }
+
+    private void learn(String number, String name) {
+        String k = key(text(number)), n = person(name);
+        if (k.length() < 3 || n.length() == 0 || n.equals(text(number)) || n.equals(book.put(k, n))) return;
+        bookChanged = true;
+        later(keepBook, 2000);
+    }
+
+    private final Runnable keepBook = new Runnable() {
+        @Override public void run() {
+            if (!bookChanged) return;
+            bookChanged = false;
+            StringBuilder b = new StringBuilder();
+            for (Map.Entry<String, String> e : book.entrySet()) b.append(e.getKey()).append('\t').append(e.getValue()).append('\n');
+            p.edit().putString("book", b.toString()).apply();
+            named();
+        }
+    };
+
+    /** Имена стали известны: журнал показываем с ними же. */
+    private void named() {
+        List<Call> all = new ArrayList<>();
+        boolean any = false;
+        for (Call x : calls) {
+            String k = key(x.number), n = book.containsKey(k) ? book.get(k) : people.get(k);
+            boolean other = n != null && !n.equals(x.name);
+            any |= other;
+            all.add(other ? new Call(n, x.number, x.type, x.at) : x);
+        }
+        if (any) {
+            calls = all;
+            save();
+        }
+        listener.onPhone();
+    }
+
+    /** Имя без пометки о виде номера, которую добавляют некоторые модули: «Мама/M». */
+    private static String person(String s) {
+        return text(s).replaceAll("/[HMWOF]$", "").replaceAll("[\t\n]", " ").trim();
+    }
+
+    boolean canReadPeople() {
+        return c.checkSelfPermission(Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    void readPeople() {
+        if (!canReadPeople()) return;
+        new Thread(new Runnable() {
+            @Override public void run() {
+                final Map<String, String> out = new HashMap<>();
+                try (Cursor q = c.getContentResolver().query(ContactsContract.CommonDataKinds.Phone.CONTENT_URI, new String[]{
+                        ContactsContract.CommonDataKinds.Phone.NUMBER, ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME}, null, null, null)) {
+                    while (q != null && q.moveToNext()) {
+                        String k = key(text(q.getString(0))), n = person(q.getString(1));
+                        if (k.length() >= 3 && n.length() > 0 && !k.equals(key(n))) out.put(k, n);
+                    }
+                } catch (RuntimeException e) {
+                    android.util.Log.w("Vesta", "contacts", e);
+                }
+                h.post(new Runnable() {
+                    @Override public void run() {
+                        if (out.isEmpty() || out.equals(people)) return;
+                        people = out;
+                        named();
+                    }
+                });
+            }
+        }).start();
     }
 
     private void onEntry(int type, String[] strs) {
@@ -215,8 +314,13 @@ final class Phone implements Link.Sink {
         String n = i >= 0 ? text(strs[i]) : "", name = i >= 1 ? text(strs[i - 1]) : "";
         later(next, QUIET);
         if (n.replaceAll("[^0-9]", "").length() < 2) return;
-        if (name.equals(n)) name = "";
-        fresh.add(new Call(name, n, type >= 1 && type <= 6 ? (type - 1) % 3 : Math.min(step, 2), at));
+        name = name.equals(n) ? "" : person(name);
+        if (nameOf(n).length() > 0) name = nameOf(n);      // имя одно и то же в журнале и во время звонка
+        Call x = new Call(name, n, type >= 1 && type <= 6 ? (type - 1) % 3 : Math.min(step, 2), at);
+        // Некоторые телефоны на просьбу о каждом из трёх списков отдают весь журнал целиком.
+        for (Call y : fresh) if (x.same(y)) return;
+        if (at == 0 && step > 0) for (Call y : fresh.subList(0, before)) if (y.at == 0 && y.type == x.type && key(y.number).equals(key(n))) return;
+        fresh.add(x);
         if (fresh.size() % 10 == 0) listener.onPhone();
     }
 
@@ -231,19 +335,29 @@ final class Phone implements Link.Sink {
         next.run();
     }
 
+    private boolean got;        // журнал уже показан, ждём только книгу
+
     private final Runnable next = new Runnable() {
         @Override public void run() {
             h.removeCallbacks(this);
+            before = fresh.size();
             if (++step < 3) {
                 bt.cmd(LISTS + step);
                 later(this, NO_ANSWER);
-            } else if (step == 3 && fresh.isEmpty()) {
-                // Старые прошивки не знают отдельных списков и отдают журнал вслед за книгой.
+            } else if (step == 3 && (fresh.isEmpty() || book.isEmpty() && !askedBook)) {
+                got = !fresh.isEmpty();
+                if (got) accept(new ArrayList<>(fresh));
+                fresh.clear();
+                before = 0;
+                // Книга нужна для имён. А старые прошивки не знают отдельных списков и отдают вслед за ней и журнал.
+                askedBook = true;
                 bt.cmd(DOWNLOAD_BOOK);
                 later(this, WITH_BOOK);
             } else {
                 step = -1;
-                if (fresh.isEmpty()) readAndroid(); else accept(new ArrayList<>(fresh));
+                if (!fresh.isEmpty()) accept(new ArrayList<>(fresh)); else if (!got) readAndroid();
+                got = false;
+                readPeople();       // к этому времени штатная звонилка успела обновить контакты
             }
             listener.onPhone();
         }
@@ -252,6 +366,7 @@ final class Phone implements Link.Sink {
     private void stopLoading() {
         h.removeCallbacks(next);
         step = -1;
+        got = false;
     }
 
     private void later(Runnable r, long ms) {
@@ -270,12 +385,23 @@ final class Phone implements Link.Sink {
         List<Call> all = new ArrayList<>();
         for (Call x : calls) if (!came[x.type] || newest > 0 && x.at > newest + 120000) all.add(x);
         all.addAll(got);
+        all = unique(all);
         Collections.sort(all, new Comparator<Call>() {
             @Override public int compare(Call a, Call b) { return Long.compare(b.at, a.at); }
         });
         calls = new ArrayList<>(all.subList(0, Math.min(MAX, all.size())));
         save();
         listener.onPhone();
+    }
+
+    private static List<Call> unique(List<Call> from) {
+        List<Call> out = new ArrayList<>();
+        for (Call x : from) {
+            boolean seen = false;
+            for (Call y : out) if (x.same(y)) { seen = true; break; }
+            if (!seen) out.add(x);
+        }
+        return out;
     }
 
     /** На прошивках с обычным Bluetooth журнал телефона лежит в самом Android. */
@@ -319,7 +445,7 @@ final class Phone implements Link.Sink {
             String[] f = s.split("\t", -1);
             if (f.length == 4) out.add(new Call(f[3], f[2], Integer.parseInt(f[0]), Long.parseLong(f[1])));
         }
-        return out;
+        return unique(out);     // прежние версии сохраняли повторы
     }
 
     private static String text(String s) { return s == null ? "" : s.trim(); }
@@ -327,8 +453,9 @@ final class Phone implements Link.Sink {
     private static String last(String[] s) { return s == null || s.length == 0 ? "" : text(s[s.length - 1]); }
 
     private static String findNumber(String[] strs) {
-        if (strs != null) for (String s : strs)
-            if (s != null && s.matches("[+*#0-9 ()-]*") && s.replaceAll("[^0-9]", "").length() >= 3) return s.trim();
+        // Когда линий две, последним стоит тот, с кем говорят сейчас.
+        if (strs != null) for (int i = strs.length - 1; i >= 0; i--)
+            if (strs[i] != null && strs[i].matches("[+*#0-9 ()-]*") && strs[i].replaceAll("[^0-9]", "").length() >= 3) return strs[i].trim();
         return "";
     }
 
