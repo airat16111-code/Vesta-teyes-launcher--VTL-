@@ -87,6 +87,22 @@ class Sys {
         }
     }
 
+    /**
+     * Меняет место уже открытого окна карты без перезапуска Навигатора. Заодно прошивка снова считает его плавающим
+     * и не добавляет отступ под строку состояния: после полного экрана она об этом забывает.
+     */
+    boolean pipPlace(android.graphics.Rect r) {
+        try {
+            Object service = Class.forName("android.app.ActivityTaskManager").getMethod("getService").invoke(null);
+            Class.forName("android.app.IActivityTaskManager").getMethod("resizePinnedStack", android.graphics.Rect.class, android.graphics.Rect.class)
+                    .invoke(service, r, null);
+            return true;
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+            Log.w(TAG, "resizePinnedStack", e);
+            return false;
+        }
+    }
+
     void forceStop(Context c, String pkg) {
         try {
             ActivityManager.class.getMethod("forceStopPackage", String.class)

@@ -6,6 +6,7 @@ import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.PixelFormat;
 import android.graphics.Point;
 import android.graphics.PorterDuff;
@@ -14,6 +15,8 @@ import android.graphics.Rect;
 import android.util.Log;
 import android.view.Display;
 import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.View;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
 
@@ -27,7 +30,8 @@ final class NavMask {
     private Loader loader;
     private ValueAnimator anim;
     private int color, dim;
-    private Rect at;
+    private Rect at, capAt;
+    private boolean raised;
 
     NavMask(Context c) {
         this.c = c.getApplicationContext();
@@ -77,15 +81,17 @@ final class NavMask {
     boolean covering() { return view != null && loader.on(); }
 
     /** alpha от 0 до 255: насколько затемнять карту; cover: сначала показать загрузку. */
-    void show(Rect r, Ui ui, int alpha, boolean cover) {
+    void show(Rect r, Ui ui, int alpha, boolean cover, int up) {
+        final int radius = up > 0 ? ui.px(Ui.R) : 0, back = ui.bgTop;
         dim = Color.argb(alpha, 0, 0, 0);
         if (view != null) {
-            if (cover == covering() && r.equals(at)) { if (!cover) to(dim, 300); return; }
+            if (cover == covering() && r.equals(at) && up > 0 == raised) { if (!cover) to(dim, 300); return; }
             hide();
         }
         FrameLayout v = new FrameLayout(c) {
             @Override protected void dispatchDraw(Canvas g) {
                 super.dispatchDraw(g);
+                corners(g, getWidth(), radius, back);
                 if (covering()) for (int i = 0; i < COLS * ROWS; i++) {
                     int x = spotX(getWidth(), i), y = spotY(getHeight(), i);
                     g.drawRect(x, y, x + 1, y + 1, hole);
@@ -113,6 +119,7 @@ final class NavMask {
         }
         view = v;
         at = new Rect(r);
+        raised = up > 0;
         if (cover) loader.show(true); else to(dim, 300);
     }
 
@@ -132,6 +139,84 @@ final class NavMask {
             Log.w("Vesta", "mask", e);
         }
         view = null;
+        lower();
+    }
+
+    // ---------- верх карты под строкой показателей ----------
+
+    /** Навигатор оставляет сверху пустое место. Окно поднято на эту высоту, а его верх закрыт той же строкой, что под ним. */
+    interface Top {
+        void draw(Canvas g);
+        void touch(MotionEvent e);
+    }
+
+    private View cap;
+
+    void cap(final Rect r, final Top top) {
+        if (cap != null && r.equals(capAt)) { refresh(); return; }
+        lower();
+        if (r.height() <= 0) return;
+        View v = new View(c) {
+            @Override protected void onDraw(Canvas g) {
+                // Чужое представление рисуем через снимок: у него свой список команд отрисовки в другом окне.
+                Bitmap b = Bitmap.createBitmap(getWidth(), getHeight(), Bitmap.Config.ARGB_8888);
+                Canvas k = new Canvas(b);
+                k.translate(-r.left, -r.top);
+                top.draw(k);
+                g.drawBitmap(b, 0, 0, null);
+            }
+            @Override public boolean onTouchEvent(MotionEvent e) {
+                MotionEvent m = MotionEvent.obtain(e);
+                m.offsetLocation(r.left, r.top);
+                top.touch(m);
+                m.recycle();
+                postInvalidateDelayed(60);
+                return true;
+            }
+        };
+        WindowManager.LayoutParams p = new WindowManager.LayoutParams(r.width(), r.height(), r.left, r.top,
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+                        | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                PixelFormat.OPAQUE);
+        p.gravity = Gravity.TOP | Gravity.LEFT;
+        p.setTitle("VestaTop");
+        try {
+            manager().addView(v, p);
+            cap = v;
+            capAt = new Rect(r);
+        } catch (RuntimeException e) {
+            Log.w("Vesta", "cap", e);
+        }
+    }
+
+    void refresh() { if (cap != null) cap.invalidate(); }
+
+    private void lower() {
+        if (cap == null) return;
+        try {
+            manager().removeViewImmediate(cap);
+        } catch (RuntimeException e) {
+            Log.w("Vesta", "cap", e);
+        }
+        cap = null;
+    }
+
+    /** Скругление верхних углов: свои у поднятого окна спрятаны под строкой. */
+    private static void corners(Canvas g, int w, int r, int color) {
+        if (r == 0) return;
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        p.setColor(color);
+        Path a = new Path();
+        a.moveTo(0, 0);
+        a.lineTo(r, 0);
+        a.arcTo(0, 0, 2 * r, 2 * r, 270, -90, false);
+        a.close();
+        g.drawPath(a, p);
+        g.save();
+        g.scale(-1, 1, w / 2f, 0);
+        g.drawPath(a, p);
+        g.restore();
     }
 
     private void to(int target, long ms) {

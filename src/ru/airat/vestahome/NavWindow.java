@@ -61,8 +61,7 @@ final class NavWindow {
         String rect = text(r);
         boolean same = pkg.equals(oldPkg) && rect.equals(oldRect);
         ours = true;
-        noBar(pkg);
-        if (same && visible()) return true;
+        if (same && visible()) { settle(r); return true; }
         // Чьё место было до нас: его вернём, когда откроется другая оболочка.
         if (!oldRect.isEmpty() && !oldRect.equals(p.getString("ownRect", ""))) p.edit().putString("stockRect", oldRect).apply();
         p.edit().putString("ownRect", rect).apply();
@@ -78,7 +77,26 @@ final class NavWindow {
         s.prop(EMBEDDED, "false");
         s.pipVisible(true);
         shown = apps.start(intent(a).putExtra("force_pip", true));
+        settle(r);
         return shown;
+    }
+
+    /** Что прошивка ответила на просьбу поставить окно на место, для экрана «Данные машины». */
+    String placed = "ещё не открывалось";
+
+    private boolean settle(Rect r) {
+        boolean ok = Sys.get.pipPlace(r);
+        placed = text(r) + (ok ? "" : ", прошивка не двигает");
+        return ok;
+    }
+
+    /** Подгонка высоты на ходу. false: прошивка не умеет, окно встанет на новое место после перезапуска Навигатора. */
+    boolean move(Rect r) {
+        if (!visible() || !settle(r)) return false;
+        String rect = text(r);
+        p.edit().putString("ownRect", rect).apply();
+        Sys.get.prop(RECT, rect);
+        return true;
     }
 
     void hide() {
@@ -89,23 +107,8 @@ final class NavWindow {
 
     boolean ours() { return ours; }
 
-    /**
-     * Окно стоит выше нижнего края строки состояния, поэтому Android велит Навигатору отступить под неё, хотя её не видно.
-     * Настройка policy_control отменяет отступ для одной программы. Она нужна только в окне: на весь экран всё как обычно.
-     */
-    private void noBar(String pkg) {
-        String now = global(), mine = "immersive.status=" + pkg;
-        if (now.equals(p.getString("ownPolicy", "")) && now.contains(pkg)) return;
-        away();
-        now = global();
-        if (now.contains("immersive.")) return;        // кто-то уже настроил по-своему
-        if (!now.isEmpty()) mine = now + ":" + mine;
-        p.edit().putString("stockPolicy", now).putString("ownPolicy", mine).apply();
-        global(mine);
-    }
-
-    /** Навигатор больше не в окне: возвращаем настройку, какой она была. */
-    void away() {
+    /** Версия 2.6 меняла настройку Android policy_control. Она не помогла, возвращаем как было. */
+    void cleanup() {
         String own = p.getString("ownPolicy", "");
         if (own.isEmpty()) return;
         if (global().equals(own)) global(p.getString("stockPolicy", ""));
@@ -133,7 +136,6 @@ final class NavWindow {
         if (!ours) return;
         ours = false;
         hide();
-        away();
         Sys s = Sys.get;
         if (s.prop(RECT).equals(p.getString("ownRect", ""))) s.prop(RECT, p.getString("stockRect", ""));
         String pkg = s.prop(PKG);
@@ -145,7 +147,6 @@ final class NavWindow {
 
     boolean full(Apps apps, Apps.App a) {
         shown = false;
-        away();
         return apps.start(intent(a));
     }
 
