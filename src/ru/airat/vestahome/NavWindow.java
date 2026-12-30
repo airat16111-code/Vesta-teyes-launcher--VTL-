@@ -61,7 +61,7 @@ final class NavWindow {
         String rect = text(r);
         boolean same = pkg.equals(oldPkg) && rect.equals(oldRect);
         ours = true;
-        if (same && visible()) { settle(r); return true; }
+        if (same && visible()) return true;
         // Чьё место было до нас: его вернём, когда откроется другая оболочка.
         if (!oldRect.isEmpty() && !oldRect.equals(p.getString("ownRect", ""))) p.edit().putString("stockRect", oldRect).apply();
         p.edit().putString("ownRect", rect).apply();
@@ -77,26 +77,7 @@ final class NavWindow {
         s.prop(EMBEDDED, "false");
         s.pipVisible(true);
         shown = apps.start(intent(a).putExtra("force_pip", true));
-        settle(r);
         return shown;
-    }
-
-    /** Что прошивка ответила на просьбу поставить окно на место, для экрана «Данные машины». */
-    String placed = "ещё не открывалось";
-
-    private boolean settle(Rect r) {
-        boolean ok = Sys.get.pipPlace(r);
-        placed = text(r) + (ok ? "" : ", прошивка не двигает");
-        return ok;
-    }
-
-    /** Подгонка высоты на ходу. false: прошивка не умеет, окно встанет на новое место после перезапуска Навигатора. */
-    boolean move(Rect r) {
-        if (!visible() || !settle(r)) return false;
-        String rect = text(r);
-        p.edit().putString("ownRect", rect).apply();
-        Sys.get.prop(RECT, rect);
-        return true;
     }
 
     void hide() {
@@ -107,8 +88,9 @@ final class NavWindow {
 
     boolean ours() { return ours; }
 
-    /** Версия 2.6 меняла настройку Android policy_control. Она не помогла, возвращаем как было. */
+    /** Версии 2.6 и 2.7 пробовали убрать отступ в Навигаторе. Не вышло, возвращаем всё как было. */
     void cleanup() {
+        p.edit().remove("mapUp").apply();
         String own = p.getString("ownPolicy", "");
         if (own.isEmpty()) return;
         if (global().equals(own)) global(p.getString("stockPolicy", ""));

@@ -210,7 +210,6 @@ public class ShotTest {
         @Override boolean hasPip() { return true; }
         @Override void pipVisible(boolean on) { vis = on && !broken; }
         @Override boolean pipVisible() { return vis; }
-        final java.util.List<String> moved = new java.util.ArrayList<>(); boolean stiff; @Override boolean pipPlace(android.graphics.Rect r) { moved.add(r.flattenToString()); return !stiff; }
         @Override void forceStop(Context c, String p) { log.add("stop " + p); }
         @Override ComponentName stock(Context c) { return new ComponentName("com.android.launcher8", "x"); }
         @Override void setHome(android.app.Activity a, ComponentName cn) { home = cn; }
@@ -348,41 +347,27 @@ public class ShotTest {
     void wait(int ms) { shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(ms)); settle(); }
     Intent next() { Intent i = shadowOf(act).getNextStartedActivity(); return i != null ? i : shadowOf(app).getNextStartedActivity(); }
 
-    /** Верх поднятой карты закрыт той же строкой, она нажимается; высота подгоняется на ходу без перезапуска Навигатора. */
-    @Test public void raised() throws Exception {
-        FakeSys f = new FakeSys(); Sys.get = f; f.props.put("sys.lsec.pip_rect", "822 126 1966 814"); f.props.put("persist.launcher.packagename", "ru.yandex.yandexnavi");
-        android.provider.Settings.Global.putString(app.getContentResolver(), "policy_control", "immersive.status=ru.yandex.yandexnavi"); app.getSharedPreferences("home", 0).edit().putString("ownPolicy", "immersive.status=ru.yandex.yandexnavi").putString("stockPolicy", "").commit();
-        installAll(); music(); bus(); can.now.put(1000, 2621491); open(); assertNull("настройку 2.6 вернули", policy()); can.push(45, 92); can.push(6, 38); can.push(12, 2100); can.push(11, 5400); phone(); wait(600); f.log.clear();
-        View cap = mask("VestaTop"); assertNotNull(cap); WindowManager.LayoutParams p = (WindowManager.LayoutParams) cap.getLayoutParams(); assertEquals(37, p.y); assertEquals(37, p.height); assertEquals(0, p.flags & WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE);
-        shot("34-raised"); Bitmap home = android.graphics.BitmapFactory.decodeFile(OUT + "/34-raised.png"); cap.measure(View.MeasureSpec.makeMeasureSpec(p.width, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(p.height, View.MeasureSpec.EXACTLY)); cap.layout(0, 0, p.width, p.height); Bitmap b = Bitmap.createBitmap(p.width, p.height, Bitmap.Config.ARGB_8888); cap.draw(new Canvas(b));
-        int off = 0; for (int x = 0; x < p.width; x += 3) for (int y = 0; y < p.height; y += 2) if (Math.abs(Color.red(b.getPixel(x, y)) - Color.red(home.getPixel(p.x + x, p.y + y))) > 40) off++; assertTrue("та же картинка, что под ней: " + off, off < 60);
-        View m = mask("VestaMask"); assertEquals(74, ((WindowManager.LayoutParams) m.getLayoutParams()).y);
-        View temp = q("Температура двигателя"); int[] at = new int[2]; temp.getLocationOnScreen(at); long t = SystemClock.uptimeMillis(); MotionEvent e = MotionEvent.obtain(t, t, MotionEvent.ACTION_DOWN, at[0] + 40 - p.x, 10, 0); cap.dispatchTouchEvent(e); e = MotionEvent.obtain(t, t + 50, MotionEvent.ACTION_UP, at[0] + 40 - p.x, 10, 0); cap.dispatchTouchEvent(e); wait(300); q("Данные машины"); assertNull(mask("VestaTop")); act.onBackPressed(); wait(600);
-        tap("Настройки"); tap("Высота карты"); wait(600); assertTrue(f.vis); tap("Выше"); assertEquals("31", f.props.get("sys.lsec.pip_rect").split(" ")[1]); assertEquals(31, ((WindowManager.LayoutParams) mask("VestaTop").getLayoutParams()).y); shot("35-tuner"); for (int i = 0; i < 20; i++) tap("Ниже"); assertNull("не поднята", mask("VestaTop")); assertEquals("74", f.props.get("sys.lsec.pip_rect").split(" ")[1]);
-        for (int i = 0; i < 20; i++) tap("Выше"); assertEquals("0", f.props.get("sys.lsec.pip_rect").split(" ")[1]); tap("Готово"); wait(2000); assertEquals("Навигатор не перезапускался", 0, f.log.size());
-        f.stiff = true; tap("Настройки"); tap("Высота карты"); wait(600); tap("Ниже"); act.onBackPressed(); wait(600); assertEquals("иначе перезапуск", 1, f.log.size()); assertEquals("6", f.props.get("sys.lsec.pip_rect").split(" ")[1]);
-    }
-
     String policy() { return android.provider.Settings.Global.getString(app.getContentResolver(), "policy_control"); }
 
     /** Карта встаёт ровно на карточку, прячется под списками и чужими приложениями и возвращается. */
     @Test public void pip() throws Exception {
         FakeSys f = new FakeSys(); Sys.get = f; f.props.put("sys.lsec.pip_rect", "822 126 1966 814"); f.props.put("persist.launcher.packagename", "ru.yandex.yandexnavi");
+        android.provider.Settings.Global.putString(app.getContentResolver(), "policy_control", "immersive.status=ru.yandex.yandexnavi"); app.getSharedPreferences("home", 0).edit().putString("ownPolicy", "immersive.status=ru.yandex.yandexnavi").putString("stockPolicy", "").commit();
         installAll(); music(); bus().now.put(4, 0); shadowOf(app).grantPermissions(Manifest.permission.ACCESS_FINE_LOCATION);
         open(); wait(600);
         assertEquals("ru.airat.vestahome", f.props.get("persist.lsec.launcher"));
         Intent i = next(); assertEquals("ru.yandex.yandexnavi", i.getComponent().getPackageName()); assertTrue(i.getBooleanExtra("force_pip", false));
         View card = q("Карточка навигатора"); int[] at = new int[2]; card.getLocationOnScreen(at);
-        assertEquals("поднято под строку", at[0] + " " + (at[1] - 37) + " " + (at[0] + card.getWidth()) + " " + (at[1] + card.getHeight()), f.props.get("sys.lsec.pip_rect"));
+        assertEquals(at[0] + " " + at[1] + " " + (at[0] + card.getWidth()) + " " + (at[1] + card.getHeight()), f.props.get("sys.lsec.pip_rect"));
         assertEquals("старое окно закрыто один раз", java.util.Arrays.asList("stop ru.yandex.yandexnavi"), f.log);
         wait(2000); assertTrue(f.vis); assertNull("не открывать повторно", next());
         phone(); fix(84); shot("0-home");
         tap("Приложения"); assertFalse(f.vis); wait(1500); assertFalse("карта не лезет на список", f.vis); assertNull(next());
         act.onBackPressed(); wait(600); assertTrue(f.vis); assertTrue(next().getBooleanExtra("force_pip", false));
-        assertEquals("прошивке напомнили место", f.props.get("sys.lsec.pip_rect"), f.moved.get(f.moved.size() - 1));
+        assertNull("настройку 2.6 вернули", policy());
         tap("YouTube"); assertFalse(f.vis); assertEquals("com.google.android.youtube", next().getComponent().getPackageName());
         ctl.pause(); ctl.stop(); ctl.start(); ctl.resume(); wait(600); assertTrue(f.vis); next();
-        int was = f.moved.size(); tap("Навигация"); assertNull("строка не остаётся поверх", mask("VestaTop")); assertEquals(was, f.moved.size()); i = next(); assertFalse("на весь экран", i.hasExtra("force_pip")); ctl.pause(); ctl.resume(); wait(600); next();
+        tap("Навигация"); i = next(); assertFalse("на весь экран", i.hasExtra("force_pip")); ctl.pause(); ctl.resume(); wait(600); next();
         assertEquals("место не менялось", 1, f.log.size());
         tap("Настройки"); shot("4-settings"); tap("Вернуть штатную оболочку"); assertEquals("com.android.launcher8", f.home.getPackageName());
         act.onBackPressed(); tap("Настройки"); tap("Навигатор на главном экране"); assertFalse(f.vis); act.onBackPressed(); wait(2000); assertFalse(f.vis); assertNull(next());

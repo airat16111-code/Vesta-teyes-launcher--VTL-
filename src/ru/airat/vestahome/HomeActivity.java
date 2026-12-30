@@ -268,12 +268,11 @@ public class HomeActivity extends Activity implements Player.Listener, Gps.Liste
             // значит перезапустить Навигатор.
             boolean moving = content.getPaddingTop() > 0 || content.getPaddingBottom() > 0;
             if (hiddenOpen || moving && settling++ < 10) { h.postDelayed(this, 300); return; }
-            Rect card = place(navFrame), r = raised(card);
+            Rect r = place(navFrame);
             boolean stays = navWindow.stays(a, r), ready = stays && !mask.covering();
             if (navWindow.visible() && !stays) mapWarm = false;
             if (!ready && !mask.covering()) coveredAt = SystemClock.uptimeMillis();
-            mask.show(card, ui, dimMap(), !ready, card.top - r.top);
-            mask.cap(new Rect(r.left, r.top, r.right, card.top), top);
+            mask.show(r, ui, dimMap(), !ready);
             navWindow.show(apps, a, r);
             h.removeCallbacks(revealMap);
             seen = 0;
@@ -282,84 +281,6 @@ public class HomeActivity extends Activity implements Player.Listener, Gps.Liste
             h.postDelayed(checkMap, 1500);
         }
     };
-
-    /** Окно карты выше карточки: пустое место, которое Навигатор оставляет сверху, уходит под строку показателей. */
-    private Rect raised(Rect card) {
-        return new Rect(card.left, Math.max(0, card.top - ui.px(mapUp())), card.right, card.bottom);
-    }
-
-    private int mapUp() { return prefs.getInt("mapUp", 37); }
-
-    private final NavMask.Top top = new NavMask.Top() {
-        @Override public void draw(android.graphics.Canvas g) {
-            root.getBackground().draw(g);
-            Rect r = place(strip);
-            g.translate(r.left, r.top);
-            strip.draw(g);
-        }
-        @Override public void touch(android.view.MotionEvent e) { root.dispatchTouchEvent(e); }
-    };
-
-    private static final int UP_STEP = 6;
-    private View tuner;
-
-    /** Подгонка высоты прямо при живой карте: кнопки стоят на месте музыки и телефона. */
-    private void showTuner() {
-        closeOverlay();
-        closeTuner();
-        LinearLayout l = ui.col();
-        l.setClickable(true);
-        l.setBackground(ui.panelBg());
-        l.setPadding(ui.px(Ui.GAP), ui.px(Ui.PAD), ui.px(Ui.GAP), ui.px(Ui.GAP));
-        final TextView now = ui.text("", Ui.L, ui.text, ui.medium());
-        now.setGravity(Gravity.CENTER);
-        l.addView(now, wide());
-        TextView hint = ui.text("Поднимайте, пока плашки Навигатора не встанут у верхнего края карты", Ui.S, ui.dim, ui.regular());
-        hint.setSingleLine(false);
-        hint.setGravity(Gravity.CENTER);
-        hint.setPadding(0, ui.px(16), 0, 0);
-        l.addView(hint, wide());
-        final Runnable text = new Runnable() { @Override public void run() { set(now, "Карта поднята на " + mapUp()); } };
-        for (final int step : new int[]{UP_STEP, -UP_STEP, 0}) {
-            TextView t = ui.text(step > 0 ? "Выше" : step < 0 ? "Ниже" : "Готово", Ui.L, ui.text, ui.medium());
-            t.setGravity(Gravity.CENTER);
-            t.setBackground(ui.button(ui.pressed, 0, Ui.R));
-            t.setOnClickListener(new View.OnClickListener() {
-                @Override public void onClick(View v) {
-                    if (step == 0) { closeTuner(); return; }
-                    prefs.edit().putInt("mapUp", Math.max(0, Math.min(STRIP, mapUp() + step))).apply();
-                    text.run();
-                    moveMap();
-                }
-            });
-            LinearLayout.LayoutParams p = Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1);
-            p.topMargin = ui.px(Ui.GAP);
-            l.addView(t, p);
-        }
-        text.run();
-        Rect r = place(side), in = place(root);
-        FrameLayout.LayoutParams p = new FrameLayout.LayoutParams(r.width(), r.height());
-        p.leftMargin = r.left - in.left;
-        p.topMargin = r.top - in.top;
-        root.addView(l, p);
-        tuner = l;
-    }
-
-    private void closeTuner() {
-        if (tuner == null) return;
-        root.removeView(tuner);
-        tuner = null;
-        // Прошивка не сдвинула окно на ходу: новое место начнёт действовать после перезапуска Навигатора.
-        placeNavigator();
-    }
-
-    private void moveMap() {
-        if (navFrame == null || !navWindow.visible()) return;
-        Rect card = place(navFrame), r = raised(card);
-        if (!navWindow.move(r)) return;
-        mask.show(card, ui, dimMap(), mask.covering(), card.top - r.top);
-        mask.cap(new Rect(r.left, r.top, r.right, card.top), top);
-    }
 
     /** Первый запуск после включения прошивка иногда пропускает, тогда пробуем ещё раз. */
     private final Runnable checkMap = new Runnable() {
@@ -413,7 +334,7 @@ public class HomeActivity extends Activity implements Player.Listener, Gps.Liste
     }
 
     @Override public void onBackPressed() {
-        if (tuner != null) closeTuner(); else closeOverlay();     // с главного экрана уходить некуда
+        closeOverlay();     // с главного экрана уходить некуда
     }
 
     @Override public void onConfigurationChanged(Configuration c) {
@@ -470,7 +391,6 @@ public class HomeActivity extends Activity implements Player.Listener, Gps.Liste
         root.wobble = ui.px(30);
         root.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[]{ui.bgTop, ui.bgBottom}));
         content.removeAllViews();
-        if (tuner != null) { root.removeView(tuner); tuner = null; }
         if (lift != null) lift.cancel();
         lift = null;
         lifted = false;
@@ -754,7 +674,6 @@ public class HomeActivity extends Activity implements Player.Listener, Gps.Liste
     private void updateStrip() {
         if (strip != null) strip.update();
         if (sample != null) sample.update();
-        mask.refresh();
     }
 
     /** Настройка верхней строки: сверху живой образец, под ним каждый показатель со своим видом и местом. */
@@ -998,12 +917,6 @@ public class HomeActivity extends Activity implements Player.Listener, Gps.Liste
         onCar();
     }
 
-    /** Высота строки состояния, как её видят приложения. */
-    private String barHeight() {
-        int id = getResources().getIdentifier("status_bar_height", "dimen", "android");
-        return (id == 0 ? "неизвестна" : String.valueOf(getResources().getDimensionPixelSize(id))) + ", плотность " + getResources().getDisplayMetrics().density;
-    }
-
     private static String codes(java.util.Map<Integer, String> m) {
         StringBuilder b = new StringBuilder();
         for (java.util.Map.Entry<Integer, String> e : m.entrySet())
@@ -1018,7 +931,6 @@ public class HomeActivity extends Activity implements Player.Listener, Gps.Liste
         if (busText != null) set(busText, (car.connected() ? "" : "Служба магнитолы не отвечает\n\n")
                 + "Кнопки на руле: " + wheel.text() + "\n\nСвет: " + (car.lights < 0 ? "нет данных" : car.lights == 1 ? "включён" : "выключен")
                 + "\nЗапуск музыки: " + player.trace
-                + "\nОкно карты: " + navWindow.placed + ", строка состояния " + barHeight()
                 + "\n" + decoded() + "\n\nМагнитола: " + codes(car.mainData) + "\n\nCAN: " + codes(car.canData));
     }
 
@@ -1327,7 +1239,7 @@ public class HomeActivity extends Activity implements Player.Listener, Gps.Liste
             rescued = false;
             h.removeCallbacks(rescue);
             // Список или настройки закрыли бы кнопки звонка, а плеер подождёт.
-            if (talk && resumed) { closeOverlay(); closeTuner(); }
+            if (talk && resumed) closeOverlay();
             if (talk && hiddenOpen) back.run();
         }
         if (!talk) {
@@ -1624,7 +1536,6 @@ public class HomeActivity extends Activity implements Player.Listener, Gps.Liste
     /** Полноэкранная подложка с заголовком и крестиком; возвращает место под содержимое. */
     private LinearLayout openOverlay(String heading) {
         closeOverlay();
-        if (tuner != null) { root.removeView(tuner); tuner = null; }
         hideMap();       // окно карты лежит поверх нашего экрана
         overlay = new FrameLayout(this);
         overlay.setClickable(true);
@@ -1764,7 +1675,6 @@ public class HomeActivity extends Activity implements Player.Listener, Gps.Liste
                     showSettings();
                 }
             });
-            rowItem(l, "Высота карты", "Поднята на " + mapUp(), new Runnable() { @Override public void run() { showTuner(); } });
         }
         rowItem(l, "Управление звонком", ownCalls() ? "В лаунчере" : "Штатная панель внизу", new Runnable() {
             @Override public void run() {
